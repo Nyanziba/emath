@@ -1,0 +1,226 @@
+# Matrices whose numbers of rows and columns are chosen at run time.
+#
+# ```emela
+# import Linalg.Matrix.{Matrix}
+#
+# m = Matrix.from_rows([[1.0, 2.0], [3.0, 4.0]])
+# m.mul(m.transpose())
+# ```
+#
+# Sizes that do not fit in one operation are a mistake of the caller, so they are a defect.
+
+import Math.Numeric.{Num, Real}
+import Std.Array.{Array}
+import Vector.{Vector}
+import Vector
+
+## A matrix of any size. The elements are held row after row.
+pub opaque type Matrix[T](rows: Int, columns: Int, values: Array[T])
+  derive Eq, Show
+
+## The matrix with the given rows. A defect if their sizes differ.
+pub fn from_rows[T](rows: List[List[T]]) -> Matrix[T] {
+  columns = rows match {
+    []          -> 0
+    [first, ..] -> first.length()
+  }
+  rows.each(
+    |row| if row.length() != columns {
+      panic("Matrix.from_rows was given rows of the sizes #{columns} and #{row.length()}")
+    },
+  )
+  Matrix(rows: rows.length(), columns:, values: Array.from_list(rows.flat_map(|row| row)))
+}
+
+## The rows, from the first.
+pub fn to_rows[T](m: Matrix[T]) -> List[List[T]] {
+  rows_from(m, m.rows - 1, [])
+}
+
+fn rows_from[T](m: Matrix[T], row: Int, acc: List[List[T]]) -> List[List[T]] {
+  if row < 0 {
+    acc
+  } else {
+    rows_from(m, row - 1, [Array.to_list(row_values(m, row)), ..acc])
+  }
+}
+
+fn row_values[T](m: Matrix[T], row: Int) -> Array[T] {
+  Array.slice(m.values, row * m.columns, (row + 1) * m.columns)
+}
+
+## The matrix whose element at row `i` and column `j` is `f(i, j)`. A defect if a size is negative.
+pub fn tabulate[T](rows: Int, columns: Int, f: fn(Int, Int) -> T) -> Matrix[T] {
+  if rows < 0 || columns < 0 {
+    panic("Matrix.tabulate was given the size #{rows} by #{columns}")
+  }
+  values = tabulate_from(rows - 1, columns - 1, columns, f, [])
+  Matrix(rows:, columns:, values: Array.from_list(values))
+}
+
+# From the last element to the first, so that `acc` ends up in order.
+fn tabulate_from[T](i: Int, j: Int, columns: Int, f: fn(Int, Int) -> T, acc: List[T]) -> List[T] {
+  if i < 0 || columns == 0 {
+    acc
+  } else if j < 0 {
+    tabulate_from(i - 1, columns - 1, columns, f, acc)
+  } else {
+    tabulate_from(i, j - 1, columns, f, [f(i, j), ..acc])
+  }
+}
+
+## The matrix whose elements are all 0.
+pub fn zeros[T: Num](rows: Int, columns: Int) -> Matrix[T] {
+  tabulate(rows, columns, |_, _| Num.zero())
+}
+
+## The square matrix with 1 on the diagonal and 0 elsewhere.
+pub fn identity[T: Num](size: Int) -> Matrix[T] {
+  tabulate(size, size, |i, j| if i == j { Num.one() } else { Num.zero() })
+}
+
+## The number of rows and the number of columns.
+pub fn size[T](m: Matrix[T]) -> (Int, Int) {
+  (m.rows, m.columns)
+}
+
+## The element at a row and a column (0-based). `None` if out of range.
+pub fn get[T](m: Matrix[T], row: Int, column: Int) -> Option[T] {
+  if column < 0 || column >= m.columns || row < 0 || row >= m.rows {
+    None
+  } else {
+    Array.get(m.values, row * m.columns + column)
+  }
+}
+
+## The part of `rows` rows and `columns` columns whose first element is at `row` and `column`.
+## `None` if it is not inside `m`.
+pub fn block[T](m: Matrix[T], row: Int, column: Int, rows: Int, columns: Int) -> Option[Matrix[T]] {
+  fits = row >= 0 && column >= 0 && rows >= 0 && columns >= 0
+  if !(fits && rows <= m.rows - row && columns <= m.columns - column) {
+    None
+  } else {
+    parts = block_from(m, row + rows - 1, row, column, columns, [])
+    Some(Matrix(rows:, columns:, values: Array.concat(parts)))
+  }
+}
+
+fn block_from[T](
+  m: Matrix[T],
+  i: Int,
+  first: Int,
+  column: Int,
+  columns: Int,
+  acc: List[Array[T]],
+) -> List[Array[T]] {
+  if i < first {
+    acc
+  } else {
+    from = i * m.columns + column
+    part = Array.slice(m.values, from, from + columns)
+    block_from(m, i - 1, first, column, columns, [part, ..acc])
+  }
+}
+
+## `a + b`.
+pub fn add[T: Num](a: Matrix[T], b: Matrix[T]) -> Matrix[T] {
+  zip_with(a, b, "Matrix.add", |x, y| x.add(y))
+}
+
+## `a - b`.
+pub fn sub[T: Num](a: Matrix[T], b: Matrix[T]) -> Matrix[T] {
+  zip_with(a, b, "Matrix.sub", |x, y| x.sub(y))
+}
+
+fn zip_with[T](a: Matrix[T], b: Matrix[T], name: String, f: fn(T, T) -> T) -> Matrix[T] {
+  if a.rows != b.rows || a.columns != b.columns {
+    mismatch(a, b, name)
+  }
+  xs = Array.to_list(a.values)
+  ys = Array.to_list(b.values)
+  Matrix(
+    rows: a.rows,
+    columns: a.columns,
+    values: Array.from_list(zip_from(xs, ys, f, []).reverse()),
+  )
+}
+
+fn zip_from[T](xs: List[T], ys: List[T], f: fn(T, T) -> T, acc: List[T]) -> List[T] {
+  (xs, ys) match {
+    ([x, ..xs1], [y, ..ys1]) -> zip_from(xs1, ys1, f, [f(x, y), ..acc])
+    _                        -> acc
+  }
+}
+
+fn mismatch[T](a: Matrix[T], b: Matrix[T], name: String) -> () {
+  panic("#{name} was given matrices of #{a.rows} by #{a.columns} and #{b.rows} by #{b.columns}")
+}
+
+## Each element times `k`.
+pub fn scale[T: Num](m: Matrix[T], k: T) -> Matrix[T] {
+  Matrix(rows: m.rows, columns: m.columns, values: Array.map(m.values, |x| x.mul(k)))
+}
+
+## The matrix with rows and columns exchanged.
+pub fn transpose[T](m: Matrix[T]) -> Matrix[T] {
+  values = transpose_from(m.values, m.columns - 1, m.rows - 1, m.rows, m.columns, [])
+  Matrix(rows: m.columns, columns: m.rows, values: Array.from_list(values))
+}
+
+# The element at row `i` and column `j` of `values`, for the last column down to the first, and in
+# each column for the last row down to the first.
+fn transpose_from[T](
+  values: Array[T],
+  j: Int,
+  i: Int,
+  rows: Int,
+  columns: Int,
+  acc: List[T],
+) -> List[T] {
+  if j < 0 {
+    acc
+  } else {
+    Array.get(values, i * columns + j) match {
+      Some(x) -> if i > 0 {
+        transpose_from(values, j, i - 1, rows, columns, [x, ..acc])
+      } else {
+        transpose_from(values, j - 1, rows - 1, rows, columns, [x, ..acc])
+      }
+      None -> acc
+    }
+  }
+}
+
+## The matrix product. A defect if `a` does not have as many columns as `b` has rows.
+pub fn mul[T: Num](a: Matrix[T], b: Matrix[T]) -> Matrix[T] {
+  if a.columns != b.rows {
+    mismatch(a, b, "Matrix.mul")
+  }
+  # The columns of `b` are the rows of its transpose, so both sides are read in order.
+  c = transpose(b).values
+  n = a.columns
+  tabulate(a.rows, b.columns, |i, j| dot_range(a.values, i * n, c, j * n, n, Num.zero()))
+}
+
+## The product of `m` and `v` as a column. A defect if `v` does not have as many elements as `m` has
+## columns.
+pub fn mul_vec[T: Num](m: Matrix[T], v: Vector[T]) -> Vector[T] {
+  if m.columns != v.size() {
+    panic("Matrix.mul_vec was given #{m.rows} by #{m.columns} and a vector of #{v.size()}")
+  }
+  x = Array.from_list(v.to_list())
+  n = m.columns
+  Vector.tabulate(m.rows, |i| dot_range(m.values, i * n, x, 0, n, Num.zero()))
+}
+
+# The sum of `a[i] * b[j]` for `n` pairs, from the first.
+fn dot_range[T: Num](a: Array[T], i: Int, b: Array[T], j: Int, n: Int, acc: T) -> T {
+  if n == 0 {
+    acc
+  } else {
+    (Array.get(a, i), Array.get(b, j)) match {
+      (Some(x), Some(y)) -> dot_range(a, i + 1, b, j + 1, n - 1, acc.add(x.mul(y)))
+      _                  -> acc
+    }
+  }
+}

@@ -1,0 +1,205 @@
+# Matrices of 3 rows and 3 columns.
+#
+# ```emela
+# import Linalg.Mat3.{Mat3}
+#
+# m = Mat3.from_rows(Vec3(x: 1.0, y: 2.0, z: 3.0), Vec3(x: 4.0, y: 5.0, z: 6.0), Vec3(x: 7.0, y: 8.0, z: 9.0))
+# m.transpose()
+# ```
+
+import Math.Numeric.{Num, Real}
+import Vec3.{Vec3}
+
+## A matrix. The field `mij` is the element of row `i` and column `j`, both 0-based.
+pub type Mat3[T](m00: T, m01: T, m02: T, m10: T, m11: T, m12: T, m20: T, m21: T, m22: T)
+  derive Eq, Show
+
+## The matrix with the given rows.
+pub fn from_rows[T](r0: Vec3[T], r1: Vec3[T], r2: Vec3[T]) -> Mat3[T] {
+  Mat3(
+    m00: r0.x,
+    m01: r0.y,
+    m02: r0.z,
+    m10: r1.x,
+    m11: r1.y,
+    m12: r1.z,
+    m20: r2.x,
+    m21: r2.y,
+    m22: r2.z,
+  )
+}
+
+## The matrix whose elements are all 0.
+pub fn zero[T: Num]() -> Mat3[T] {
+  diagonal(Vec3.zero())
+}
+
+## The matrix with 1 on the diagonal and 0 elsewhere.
+pub fn identity[T: Num]() -> Mat3[T] {
+  diagonal(Vec3(x: Num.one(), y: Num.one(), z: Num.one()))
+}
+
+## The matrix with the components of `v` on the diagonal and 0 elsewhere.
+pub fn diagonal[T: Num](v: Vec3[T]) -> Mat3[T] {
+  o = Num.zero()
+  Mat3(m00: v.x, m01: o, m02: o, m10: o, m11: v.y, m12: o, m20: o, m21: o, m22: v.z)
+}
+
+## The product of `a` as a column and `b` as a row.
+pub fn outer[T: Num](a: Vec3[T], b: Vec3[T]) -> Mat3[T] {
+  Mat3(
+    m00: a.x.mul(b.x),
+    m01: a.x.mul(b.y),
+    m02: a.x.mul(b.z),
+    m10: a.y.mul(b.x),
+    m11: a.y.mul(b.y),
+    m12: a.y.mul(b.z),
+    m20: a.z.mul(b.x),
+    m21: a.z.mul(b.y),
+    m22: a.z.mul(b.z),
+  )
+}
+
+## `a + b`.
+pub fn add[T: Num](a: Mat3[T], b: Mat3[T]) -> Mat3[T] {
+  Mat3(
+    m00: a.m00.add(b.m00),
+    m01: a.m01.add(b.m01),
+    m02: a.m02.add(b.m02),
+    m10: a.m10.add(b.m10),
+    m11: a.m11.add(b.m11),
+    m12: a.m12.add(b.m12),
+    m20: a.m20.add(b.m20),
+    m21: a.m21.add(b.m21),
+    m22: a.m22.add(b.m22),
+  )
+}
+
+## `a - b`.
+pub fn sub[T: Num](a: Mat3[T], b: Mat3[T]) -> Mat3[T] {
+  Mat3(
+    m00: a.m00.sub(b.m00),
+    m01: a.m01.sub(b.m01),
+    m02: a.m02.sub(b.m02),
+    m10: a.m10.sub(b.m10),
+    m11: a.m11.sub(b.m11),
+    m12: a.m12.sub(b.m12),
+    m20: a.m20.sub(b.m20),
+    m21: a.m21.sub(b.m21),
+    m22: a.m22.sub(b.m22),
+  )
+}
+
+## Each element times `k`.
+pub fn scale[T: Num](m: Mat3[T], k: T) -> Mat3[T] {
+  Mat3(
+    m00: m.m00.mul(k),
+    m01: m.m01.mul(k),
+    m02: m.m02.mul(k),
+    m10: m.m10.mul(k),
+    m11: m.m11.mul(k),
+    m12: m.m12.mul(k),
+    m20: m.m20.mul(k),
+    m21: m.m21.mul(k),
+    m22: m.m22.mul(k),
+  )
+}
+
+## The matrix product.
+pub fn mul[T: Num](a: Mat3[T], b: Mat3[T]) -> Mat3[T] {
+  Mat3(
+    m00: a.m00.mul(b.m00).add(a.m01.mul(b.m10)).add(a.m02.mul(b.m20)),
+    m01: a.m00.mul(b.m01).add(a.m01.mul(b.m11)).add(a.m02.mul(b.m21)),
+    m02: a.m00.mul(b.m02).add(a.m01.mul(b.m12)).add(a.m02.mul(b.m22)),
+    m10: a.m10.mul(b.m00).add(a.m11.mul(b.m10)).add(a.m12.mul(b.m20)),
+    m11: a.m10.mul(b.m01).add(a.m11.mul(b.m11)).add(a.m12.mul(b.m21)),
+    m12: a.m10.mul(b.m02).add(a.m11.mul(b.m12)).add(a.m12.mul(b.m22)),
+    m20: a.m20.mul(b.m00).add(a.m21.mul(b.m10)).add(a.m22.mul(b.m20)),
+    m21: a.m20.mul(b.m01).add(a.m21.mul(b.m11)).add(a.m22.mul(b.m21)),
+    m22: a.m20.mul(b.m02).add(a.m21.mul(b.m12)).add(a.m22.mul(b.m22)),
+  )
+}
+
+## The product of `m` and `v` as a column.
+pub fn mul_vec[T: Num](m: Mat3[T], v: Vec3[T]) -> Vec3[T] {
+  Vec3(
+    x: m.m00.mul(v.x).add(m.m01.mul(v.y)).add(m.m02.mul(v.z)),
+    y: m.m10.mul(v.x).add(m.m11.mul(v.y)).add(m.m12.mul(v.z)),
+    z: m.m20.mul(v.x).add(m.m21.mul(v.y)).add(m.m22.mul(v.z)),
+  )
+}
+
+## The matrix with rows and columns exchanged.
+pub fn transpose[T](m: Mat3[T]) -> Mat3[T] {
+  Mat3(
+    m00: m.m00,
+    m01: m.m10,
+    m02: m.m20,
+    m10: m.m01,
+    m11: m.m11,
+    m12: m.m21,
+    m20: m.m02,
+    m21: m.m12,
+    m22: m.m22,
+  )
+}
+
+## The sum of the diagonal.
+pub fn trace[T: Num](m: Mat3[T]) -> T {
+  m.m00.add(m.m11).add(m.m22)
+}
+
+# The transpose of the matrix of cofactors: `m` times this is the determinant times the identity.
+fn adjugate[T: Num](m: Mat3[T]) -> Mat3[T] {
+  Mat3(
+    m00: m.m11.mul(m.m22).sub(m.m12.mul(m.m21)),
+    m01: m.m02.mul(m.m21).sub(m.m01.mul(m.m22)),
+    m02: m.m01.mul(m.m12).sub(m.m02.mul(m.m11)),
+    m10: m.m12.mul(m.m20).sub(m.m10.mul(m.m22)),
+    m11: m.m00.mul(m.m22).sub(m.m02.mul(m.m20)),
+    m12: m.m02.mul(m.m10).sub(m.m00.mul(m.m12)),
+    m20: m.m10.mul(m.m21).sub(m.m11.mul(m.m20)),
+    m21: m.m01.mul(m.m20).sub(m.m00.mul(m.m21)),
+    m22: m.m00.mul(m.m11).sub(m.m01.mul(m.m10)),
+  )
+}
+
+# The determinant, along the first row, from the adjugate.
+fn determinant_from[T: Num](m: Mat3[T], adjugate: Mat3[T]) -> T {
+  m.m00.mul(adjugate.m00).add(m.m01.mul(adjugate.m10)).add(m.m02.mul(adjugate.m20))
+}
+
+## The determinant.
+pub fn determinant[T: Num](m: Mat3[T]) -> T {
+  determinant_from(m, adjugate(m))
+}
+
+## The inverse. `None` if the determinant is computed as 0 or as not a number. A matrix that is
+## nearly singular has an inverse here, with a large error.
+pub fn inverse[T: Real](m: Mat3[T]) -> Option[Mat3[T]] {
+  c = adjugate(m)
+  d = determinant_from(m, c)
+  if is_nonzero(d) {
+    Some(
+      Mat3(
+        m00: c.m00.div(d),
+        m01: c.m01.div(d),
+        m02: c.m02.div(d),
+        m10: c.m10.div(d),
+        m11: c.m11.div(d),
+        m12: c.m12.div(d),
+        m20: c.m20.div(d),
+        m21: c.m21.div(d),
+        m22: c.m22.div(d),
+      ),
+    )
+  } else {
+    None
+  }
+}
+
+# `False` for a value that is not a number.
+fn is_nonzero[T: Real](x: T) -> Bool {
+  zero: T = Num.zero()
+  x.less_than(zero) || zero.less_than(x)
+}

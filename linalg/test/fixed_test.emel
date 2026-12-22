@@ -1,0 +1,82 @@
+import Vec2.{Vec2}
+import Vec3.{Vec3}
+import Mat2.{Mat2}
+import Mat3.{Mat3}
+import Vec2
+import Vec3
+import Mat2
+import Mat3
+
+const A2: Mat2[Float] = Mat2(m00: 1.0, m01: 2.0, m10: 3.0, m11: 4.0)
+
+fn a3() -> Mat3[Float] {
+  Mat3.from_rows(
+    Vec3(x: 2.0, y: 0.0, z: 1.0),
+    Vec3(x: 1.0, y: 3.0, z: 2.0),
+    Vec3(x: 1.0, y: 1.0, z: 4.0),
+  )
+}
+
+@test
+fn vectors_of_two_components() {
+  a = Vec2(x: 3.0, y: 4.0)
+  b = Vec2(x: 1.0, y: -2.0)
+  assert a.add(b) == Vec2(x: 4.0, y: 2.0)
+  assert a.sub(b) == Vec2(x: 2.0, y: 6.0)
+  assert a.neg() == Vec2(x: -3.0, y: -4.0)
+  assert a.scale(2.0) == Vec2(x: 6.0, y: 8.0)
+  assert a.dot(b) == -5.0
+  assert a.cross(b) == -10.0
+  assert a.norm() == 5.0
+  assert a.normalized() == Some(Vec2(x: 0.6, y: 0.8))
+  zero: Vec2[Float] = Vec2.zero()
+  assert zero.normalized() == None
+}
+
+@test
+fn vectors_of_three_components() {
+  x = Vec3(x: 1.0, y: 0.0, z: 0.0)
+  y = Vec3(x: 0.0, y: 1.0, z: 0.0)
+  assert x.cross(y) == Vec3(x: 0.0, y: 0.0, z: 1.0)
+  v = Vec3(x: 1.0, y: 2.0, z: 2.0)
+  assert v.norm() == 3.0
+  assert v.dot(x) == 1.0
+  nan = Vec3(x: 0.0 / 0.0, y: 0.0, z: 0.0)
+  assert nan.normalized() == None
+}
+
+@test
+fn vectors_of_integers() {
+  a = Vec2(x: 3, y: 4)
+  assert a.dot(a) == 25
+  assert a.add(Vec2(x: 1, y: 1)) == Vec2(x: 4, y: 5)
+}
+
+@test
+fn matrices_of_two_rows() {
+  assert A2.mul(Mat2.identity()) == A2
+  assert A2.mul(A2) == Mat2(m00: 7.0, m01: 10.0, m10: 15.0, m11: 22.0)
+  assert A2.mul_vec(Vec2(x: 1.0, y: 1.0)) == Vec2(x: 3.0, y: 7.0)
+  assert A2.transpose() == Mat2(m00: 1.0, m01: 3.0, m10: 2.0, m11: 4.0)
+  assert A2.determinant() == -2.0
+  assert A2.trace() == 5.0
+  assert A2.inverse() == Some(Mat2(m00: -2.0, m01: 1.0, m10: 1.5, m11: -0.5))
+  singular = Mat2(m00: 1.0, m01: 2.0, m10: 2.0, m11: 4.0)
+  assert singular.inverse() == None
+}
+
+@test
+fn matrices_of_three_rows() {
+  a = a3()
+  assert a.mul(Mat3.identity()) == a
+  assert a.mul_vec(Vec3(x: 1.0, y: 2.0, z: 3.0)) == Vec3(x: 5.0, y: 13.0, z: 15.0)
+  assert a.determinant() == 18.0
+  assert a.transpose().determinant() == 18.0
+  assert a.mul(a).m12 == 15.0
+  assert a.transpose().transpose() == a
+  assert a.scale(18.0).inverse().map(|i| i.m00) == Some(10.0 / 324.0)
+  zero: Mat3[Float] = Mat3.zero()
+  assert zero.inverse() == None
+  u = Vec3(x: 1.0, y: 2.0, z: 3.0)
+  assert Mat3.outer(u, u).determinant() == 0.0
+}

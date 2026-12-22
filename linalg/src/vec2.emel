@@ -1,0 +1,71 @@
+# Vectors of 2 components.
+#
+# ```emela
+# import Linalg.Vec2.{Vec2}
+#
+# v = Vec2(x: 3.0, y: 4.0)
+# v.norm() # 5.0
+# ```
+
+import Math.Numeric.{Num, Real}
+
+## A vector with the components `x` and `y`.
+pub type Vec2[T](x: T, y: T)
+  derive Eq, Show
+
+## The vector whose components are all 0.
+pub fn zero[T: Num]() -> Vec2[T] {
+  Vec2(x: Num.zero(), y: Num.zero())
+}
+
+## `a + b`.
+pub fn add[T: Num](a: Vec2[T], b: Vec2[T]) -> Vec2[T] {
+  Vec2(x: a.x.add(b.x), y: a.y.add(b.y))
+}
+
+## `a - b`.
+pub fn sub[T: Num](a: Vec2[T], b: Vec2[T]) -> Vec2[T] {
+  Vec2(x: a.x.sub(b.x), y: a.y.sub(b.y))
+}
+
+## `-v`.
+pub fn neg[T: Real](v: Vec2[T]) -> Vec2[T] {
+  Vec2(x: v.x.neg(), y: v.y.neg())
+}
+
+## Each component times `k`.
+pub fn scale[T: Num](v: Vec2[T], k: T) -> Vec2[T] {
+  Vec2(x: v.x.mul(k), y: v.y.mul(k))
+}
+
+## The inner product.
+pub fn dot[T: Num](a: Vec2[T], b: Vec2[T]) -> T {
+  a.x.mul(b.x).add(a.y.mul(b.y))
+}
+
+## The z component of the cross product of `(a.x, a.y, 0)` and `(b.x, b.y, 0)`: positive when `b` is
+## counterclockwise from `a`.
+pub fn cross[T: Num](a: Vec2[T], b: Vec2[T]) -> T {
+  a.x.mul(b.y).sub(a.y.mul(b.x))
+}
+
+## The square of the length.
+pub fn norm_squared[T: Num](v: Vec2[T]) -> T {
+  dot(v, v)
+}
+
+## The length. Infinity when the square of a component overflows.
+pub fn norm[T: Real](v: Vec2[T]) -> T {
+  Real.sqrt(norm_squared(v))
+}
+
+## The vector of length 1 in the direction of `v`. `None` if the length is 0 or not a number.
+pub fn normalized[T: Real](v: Vec2[T]) -> Option[Vec2[T]] {
+  length = norm(v)
+  zero: T = Num.zero()
+  if zero.less_than(length) {
+    Some(Vec2(x: v.x.div(length), y: v.y.div(length)))
+  } else {
+    None
+  }
+}

@@ -1,0 +1,105 @@
+# Matrices of 2 rows and 2 columns.
+#
+# ```emela
+# import Linalg.Mat2.{Mat2}
+#
+# m = Mat2.from_rows(Vec2(x: 1.0, y: 2.0), Vec2(x: 3.0, y: 4.0))
+# m.transpose()
+# ```
+
+import Math.Numeric.{Num, Real}
+import Vec2.{Vec2}
+
+## A matrix. The field `mij` is the element of row `i` and column `j`, both 0-based.
+pub type Mat2[T](m00: T, m01: T, m10: T, m11: T)
+  derive Eq, Show
+
+## The matrix with the given rows.
+pub fn from_rows[T](r0: Vec2[T], r1: Vec2[T]) -> Mat2[T] {
+  Mat2(m00: r0.x, m01: r0.y, m10: r1.x, m11: r1.y)
+}
+
+## The matrix whose elements are all 0.
+pub fn zero[T: Num]() -> Mat2[T] {
+  diagonal(Vec2.zero())
+}
+
+## The matrix with 1 on the diagonal and 0 elsewhere.
+pub fn identity[T: Num]() -> Mat2[T] {
+  diagonal(Vec2(x: Num.one(), y: Num.one()))
+}
+
+## The matrix with the components of `v` on the diagonal and 0 elsewhere.
+pub fn diagonal[T: Num](v: Vec2[T]) -> Mat2[T] {
+  o = Num.zero()
+  Mat2(m00: v.x, m01: o, m10: o, m11: v.y)
+}
+
+## The product of `a` as a column and `b` as a row.
+pub fn outer[T: Num](a: Vec2[T], b: Vec2[T]) -> Mat2[T] {
+  Mat2(m00: a.x.mul(b.x), m01: a.x.mul(b.y), m10: a.y.mul(b.x), m11: a.y.mul(b.y))
+}
+
+## `a + b`.
+pub fn add[T: Num](a: Mat2[T], b: Mat2[T]) -> Mat2[T] {
+  Mat2(m00: a.m00.add(b.m00), m01: a.m01.add(b.m01), m10: a.m10.add(b.m10), m11: a.m11.add(b.m11))
+}
+
+## `a - b`.
+pub fn sub[T: Num](a: Mat2[T], b: Mat2[T]) -> Mat2[T] {
+  Mat2(m00: a.m00.sub(b.m00), m01: a.m01.sub(b.m01), m10: a.m10.sub(b.m10), m11: a.m11.sub(b.m11))
+}
+
+## Each element times `k`.
+pub fn scale[T: Num](m: Mat2[T], k: T) -> Mat2[T] {
+  Mat2(m00: m.m00.mul(k), m01: m.m01.mul(k), m10: m.m10.mul(k), m11: m.m11.mul(k))
+}
+
+## The matrix product.
+pub fn mul[T: Num](a: Mat2[T], b: Mat2[T]) -> Mat2[T] {
+  Mat2(
+    m00: a.m00.mul(b.m00).add(a.m01.mul(b.m10)),
+    m01: a.m00.mul(b.m01).add(a.m01.mul(b.m11)),
+    m10: a.m10.mul(b.m00).add(a.m11.mul(b.m10)),
+    m11: a.m10.mul(b.m01).add(a.m11.mul(b.m11)),
+  )
+}
+
+## The product of `m` and `v` as a column.
+pub fn mul_vec[T: Num](m: Mat2[T], v: Vec2[T]) -> Vec2[T] {
+  Vec2(x: m.m00.mul(v.x).add(m.m01.mul(v.y)), y: m.m10.mul(v.x).add(m.m11.mul(v.y)))
+}
+
+## The matrix with rows and columns exchanged.
+pub fn transpose[T](m: Mat2[T]) -> Mat2[T] {
+  Mat2(m00: m.m00, m01: m.m10, m10: m.m01, m11: m.m11)
+}
+
+## The sum of the diagonal.
+pub fn trace[T: Num](m: Mat2[T]) -> T {
+  m.m00.add(m.m11)
+}
+
+## The determinant.
+pub fn determinant[T: Num](m: Mat2[T]) -> T {
+  m.m00.mul(m.m11).sub(m.m01.mul(m.m10))
+}
+
+## The inverse. `None` if the determinant is computed as 0 or as not a number. A matrix that is
+## nearly singular has an inverse here, with a large error.
+pub fn inverse[T: Real](m: Mat2[T]) -> Option[Mat2[T]] {
+  d = determinant(m)
+  if is_nonzero(d) {
+    Some(
+      Mat2(m00: m.m11.div(d), m01: m.m01.neg().div(d), m10: m.m10.neg().div(d), m11: m.m00.div(d)),
+    )
+  } else {
+    None
+  }
+}
+
+# `False` for a value that is not a number.
+fn is_nonzero[T: Real](x: T) -> Bool {
+  zero: T = Num.zero()
+  x.less_than(zero) || zero.less_than(x)
+}
