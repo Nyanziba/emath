@@ -33,6 +33,35 @@ pub fn derivative[T: Num](f: fn(Dual[T]) -> Dual[T], x: T) -> T {
   f(variable(x)).slope
 }
 
+## The values of `f` at `x`, and the rows of its Jacobian: row `i` holds the derivatives of value `i`
+## by each element of `x`. `f` is called once for each element of `x`, and once more for the values.
+pub fn jacobian[T: Num](
+  f: fn(List[Dual[T]]) -> List[Dual[T]],
+  x: List[T],
+) -> (List[T], List[List[T]]) {
+  values = f(x.map(constant)).map(|y| y.value)
+  empty_rows = values.map(|_| [])
+  # From the last element of `x`, so that each new column goes to the heads of the rows.
+  rows = jacobian_rows(f, x.reverse(), [], empty_rows)
+  (values, rows)
+}
+
+fn jacobian_rows[T: Num](
+  f: fn(List[Dual[T]]) -> List[Dual[T]],
+  before: List[T],
+  after: List[T],
+  rows: List[List[T]],
+) -> List[List[T]] {
+  before match {
+    [] -> rows
+    [x, ..before1] -> {
+      point = before1.reverse().map(constant).append([variable(x), ..after.map(constant)])
+      rows1 = f(point).zip(rows).map(|(y, row)| [y.slope, ..row])
+      jacobian_rows(f, before1, [x, ..after], rows1)
+    }
+  }
+}
+
 impl Dual[T: Num]: Num {
   fn zero() { constant(Num.zero()) }
   fn one() { constant(Num.one()) }

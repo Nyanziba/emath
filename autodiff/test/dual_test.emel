@@ -47,3 +47,12 @@ fn second_derivative() {
   slope = |x: Dual[Float]| Dual.derivative(|y| y.mul(y).mul(y), x)
   assert Dual.derivative(slope, 2.0) == 12.0
 }
+
+@test
+fn jacobian_has_a_row_for_each_value() {
+  f = |xs: List[Dual[Float]]| xs match {
+    [x, y, z] -> [x.mul(y), y.add(z).mul(z)]
+    _         -> []
+  }
+  assert Dual.jacobian(f, [2.0, 3.0, 5.0]) == ([6.0, 40.0], [[3.0, 2.0, 0.0], [0.0, 5.0, 13.0]])
+}
