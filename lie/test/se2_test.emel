@@ -1,0 +1,117 @@
+import Autodiff.Dual
+import Linalg.Mat3
+import Linalg.Mat3.{Mat3}
+import Linalg.Vec2.{Vec2}
+import Linalg.Vec3.{Vec3}
+import Se2
+import Se2.{Se2}
+import Support
+
+fn velocities() -> List[Vec3[Float]] {
+  Support.angles().map(|z| Vec3(x: 1.5, y: -2.5, z:))
+}
+
+fn pose() -> Se2[Float] {
+  Se2.from_xy_angle(3.0, -4.0, 2.0)
+}
+
+@test
+fn compose_chains_frames() {
+  map_robot = Se2.from_xy_angle(2.0, 1.0, 1.5707963267948966)
+  robot_lidar = Se2.from_xy_angle(0.5, 0.0, 0.0)
+  map_lidar = map_robot.compose(robot_lidar)
+  assert map_lidar.translation().sub(Vec2(x: 2.0, y: 1.5)).norm() < 1.0e-15
+  p = Vec2(x: 0.25, y: -0.75)
+  assert map_lidar.act(p).sub(map_robot.act(robot_lidar.act(p))).norm() < 1.0e-15
+}
+
+@test
+fn compose_is_the_product_of_the_matrices() {
+  a = pose()
+  b = Se2.from_xy_angle(-1.0, 0.5, -1.2)
+  assert Support.is_close(a.compose(b).to_matrix(), a.to_matrix().mul(b.to_matrix()), 2.0e-15)
+  assert Support.is_close(a.compose(a.inverse()).to_matrix(), Mat3.identity(), 2.0e-15)
+  assert Support.is_close(a.between(b).to_matrix(), a.inverse().compose(b).to_matrix(), 4.0e-15)
+}
+
+@test
+fn exp_of_a_half_turn() {
+  # A half turn at speed π along x is a half circle of diameter 2, to the left.
+  a = Se2.exp(Vec3(x: 3.141592653589793, y: 0.0, z: 3.141592653589793))
+  assert a.translation().sub(Vec2(x: 0.0, y: 2.0)).norm() < 1.0e-15
+}
+
+@test
+fn log_undoes_exp() {
+  velocities().each(|v| {
+    assert Se2.exp(v).log().sub(v).norm() < 3.0e-15
+  })
+}
+
+@test
+fn local_undoes_retract() {
+  a = pose()
+  velocities().each(|v| {
+    assert a.local(a.retract(v)).sub(v).norm() < 1.0e-14
+  })
+}
+
+@test
+fn adjoint_moves_a_change_to_the_left() {
+  a = pose()
+  velocities().each(|v| {
+    left = Se2.exp(a.adjoint().mul_vec(v)).compose(a)
+    assert Support.is_close(a.retract(v).to_matrix(), left.to_matrix(), 2.0e-14)
+  })
+}
+
+@test
+fn right_jacobian_is_the_derivative_of_exp() {
+  velocities().each(|v| {
+    from = Se2.exp(Vec3(x: Dual.constant(v.x), y: Dual.constant(v.y), z: Dual.constant(v.z)))
+    found = Support.jacobian(|w| from.local(Se2.exp(w)), v)
+    assert Support.is_close(Se2.right_jacobian(v), found, 1.0e-14)
+  })
+}
+
+@test
+fn right_jacobian_inverse_is_the_derivative_of_log() {
+  velocities().each(|v| {
+    a = Se2.exp(Vec3(x: Dual.constant(v.x), y: Dual.constant(v.y), z: Dual.constant(v.z)))
+    zero = Vec3(x: 0.0, y: 0.0, z: 0.0)
+    found = Support.jacobian(|d| a.retract(d).log(), zero)
+    assert Support.is_close(Se2.right_jacobian_inverse(v), found, 1.0e-14)
+    product = Se2.right_jacobian(v).mul(Se2.right_jacobian_inverse(v))
+    assert Support.is_close(product, Mat3.identity(), 1.0e-14)
+  })
+}
+
+@test
+fn covariance_along_the_axes_of_the_parent() {
+  # Facing y, an error forward in the child frame is an error along y in the parent frame.
+  a = Se2.from_xy_angle(5.0, 6.0, 1.5707963267948966)
+  child = Mat3.diagonal(Vec3(x: 4.0, y: 1.0, z: 0.25))
+  parent = a.covariance_in_parent(child)
+  assert Support.is_close(parent, Mat3.diagonal(Vec3(x: 1.0, y: 4.0, z: 0.25)), 1.0e-15)
+  assert Support.is_close(a.covariance_in_child(parent), child, 1.0e-15)
+}
+
+@test
+fn covariance_in_parent_follows_the_derivative_of_retract() {
+  a = Se2.from_xy_angle(Dual.constant(3.0), Dual.constant(-4.0), Dual.constant(2.0))
+  zero = Vec3(x: 0.0, y: 0.0, z: 0.0)
+  # How x, y and the angle in the parent frame change with each component of `d`.
+  j = Support.jacobian(
+    |d| {
+      moved = a.retract(d)
+      Vec3(x: moved.translation().x, y: moved.translation().y, z: moved.angle())
+    },
+    zero,
+  )
+  c = Mat3.from_rows(
+    Vec3(x: 4.0, y: 0.5, z: 0.1),
+    Vec3(x: 0.5, y: 1.0, z: -0.2),
+    Vec3(x: 0.1, y: -0.2, z: 0.25),
+  )
+  assert Support.is_close(pose().covariance_in_parent(c), j.mul(c).mul(j.transpose()), 1.0e-14)
+}

@@ -1,0 +1,185 @@
+# Poses in the plane, SE(2): a rotation and a translation.
+#
+# ```emela
+# import Lie.Se2
+#
+# # The pose of the robot in the map, and of the LiDAR on the robot.
+# map_robot = Se2.from_xy_angle(2.0, 1.0, 1.5707963267948966)
+# robot_lidar = Se2.from_xy_angle(0.5, 0.0, 0.0)
+# map_lidar = map_robot.compose(robot_lidar) # about (2, 1.5), facing y
+# ```
+#
+# A pose `a_b` takes the coordinates of a point in the frame `b` to those in the frame `a`, and is
+# the pose of `b` in `a`. ROS writes it as a transform whose `frame_id` is `a` and whose
+# `child_frame_id` is `b`. Angles follow `Lie.So2`.
+#
+# The tangent space is a `Vec3` of x, y and the angle, in this order. A change is applied on the
+# right, `x.compose(exp(delta))`, so `delta` is measured in the child frame.
+
+import Coefficient
+import Linalg.Mat3
+import Linalg.Mat3.{Mat3}
+import Linalg.Vec2
+import Linalg.Vec2.{Vec2}
+import Linalg.Vec3.{Vec3}
+import Math.Numeric.{Num, Real}
+import So2
+import So2.{So2}
+
+## A pose.
+pub opaque type Se2[T](r: So2[T], t: Vec2[T])
+  derive Eq, Show
+
+## The pose of a frame in itself.
+pub fn identity[T: Num]() -> Se2[T] {
+  Se2(r: So2.identity(), t: Vec2.zero())
+}
+
+## The pose that rotates by `rotation`, then moves by `translation`.
+pub fn from_parts[T](rotation: So2[T], translation: Vec2[T]) -> Se2[T] {
+  Se2(r: rotation, t: translation)
+}
+
+## The pose at `(x, y)` that faces `angle`.
+pub fn from_xy_angle[T: Real](x: T, y: T, angle: T) -> Se2[T] {
+  Se2(r: So2.from_angle(angle), t: Vec2(x:, y:))
+}
+
+pub fn rotation[T](a: Se2[T]) -> So2[T] {
+  a.r
+}
+
+pub fn translation[T](a: Se2[T]) -> Vec2[T] {
+  a.t
+}
+
+## The angle, from `-π` to `π`.
+pub fn angle[T: Real](a: Se2[T]) -> T {
+  a.r.angle()
+}
+
+## `a_b.compose(b_c)` is `a_c`.
+pub fn compose[T: Real](a: Se2[T], b: Se2[T]) -> Se2[T] {
+  Se2(r: a.r.compose(b.r), t: a.r.act(b.t).add(a.t))
+}
+
+## The inverse of `a_b` is `b_a`.
+pub fn inverse[T: Real](a: Se2[T]) -> Se2[T] {
+  r = a.r.inverse()
+  Se2(r:, t: r.act(a.t).neg())
+}
+
+## The pose of `b` seen from `a`: `a.inverse().compose(b)`. The translations are subtracted first,
+## so poses that are close to each other but far from the origin keep their accuracy.
+pub fn between[T: Real](a: Se2[T], b: Se2[T]) -> Se2[T] {
+  r = a.r.inverse()
+  Se2(r: r.compose(b.r), t: r.act(b.t.sub(a.t)))
+}
+
+## The coordinates in the parent frame of the point `p` of the child frame.
+pub fn act[T: Num](a: Se2[T], p: Vec2[T]) -> Vec2[T] {
+  a.r.act(p).add(a.t)
+}
+
+## The pose as a matrix that multiplies `(x, y, 1)`.
+pub fn to_matrix[T: Real](a: Se2[T]) -> Mat3[T] {
+  block(a.r, a.t)
+}
+
+# The matrix with `r` at the top left, `v` to its right, and `(0, 0, 1)` as the last row.
+fn block[T: Real](r: So2[T], v: Vec2[T]) -> Mat3[T] {
+  upper(r.cos(), r.sin(), v)
+}
+
+# The same for the matrix that multiplies by the complex number `re + im * i`.
+fn upper[T: Real](re: T, im: T, v: Vec2[T]) -> Mat3[T] {
+  o: T = Num.zero()
+  Mat3(m00: re, m01: im.neg(), m02: v.x, m10: im, m11: re, m12: v.y, m20: o, m21: o, m22: Num.one())
+}
+
+## The pose reached by moving for one unit of time with the constant velocity `v`, given in the
+## moving frame.
+pub fn exp[T: Real](v: Vec3[T]) -> Se2[T] {
+  half = halved(v.z)
+  s = Coefficient.sinc(half)
+  # The integral of the rotation is the rotation by half the angle, times `s`.
+  t = turn(s.mul(Real.cos(half)), s.mul(s).mul(half), Vec2(x: v.x, y: v.y))
+  Se2(r: So2.from_angle(v.z), t:)
+}
+
+## The velocity that `exp` takes to `a`, whose angle is from `-π` to `π`.
+pub fn log[T: Real](a: Se2[T]) -> Vec3[T] {
+  angle = a.r.angle()
+  half = halved(angle)
+  t = turn(half_cotangent(half), half.neg(), a.t)
+  Vec3(x: t.x, y: t.y, z: angle)
+}
+
+fn halved[T: Real](x: T) -> T {
+  x.mul(Real.from_float(0.5))
+}
+
+# `v` times the complex number `re + im * i`.
+fn turn[T: Num](re: T, im: T, v: Vec2[T]) -> Vec2[T] {
+  Vec2(x: re.mul(v.x).sub(im.mul(v.y)), y: im.mul(v.x).add(re.mul(v.y)))
+}
+
+# `x * cos(x) / sin(x)`, and 1 at 0.
+fn half_cotangent[T: Real](x: T) -> T {
+  Real.cos(x).div(Coefficient.sinc(x))
+}
+
+## `a` moved by `delta`: `a.compose(exp(delta))`.
+pub fn retract[T: Real](a: Se2[T], delta: Vec3[T]) -> Se2[T] {
+  compose(a, exp(delta))
+}
+
+## The change from `a` to `b`: `log(a.between(b))`. `a.retract(a.local(b))` is `b`.
+pub fn local[T: Real](a: Se2[T], b: Se2[T]) -> Vec3[T] {
+  log(between(a, b))
+}
+
+## The matrix that takes a change on the right of `a` to the same change on its left:
+## `a.compose(exp(d))` is `exp(adjoint(a) * d).compose(a)`.
+pub fn adjoint[T: Real](a: Se2[T]) -> Mat3[T] {
+  block(a.r, Vec2(x: a.t.y, y: a.t.x.neg()))
+}
+
+## The derivative of `exp` at `v`: for a small `d`, `exp(v + d)` is about
+## `exp(v).compose(exp(right_jacobian(v) * d))`.
+pub fn right_jacobian[T: Real](v: Vec3[T]) -> Mat3[T] {
+  half = halved(v.z)
+  s = Coefficient.sinc(half)
+  square = s.mul(s)
+  column = turn(v.z.mul(Coefficient.sine_defect(v.z)), halved(square), Vec2(x: v.x, y: v.y))
+  upper(s.mul(Real.cos(half)), square.mul(half).neg(), column)
+}
+
+## The inverse of `right_jacobian(v)`, the derivative of `log`. The angle must be between `-2π` and
+## `2π`, where the inverse exists.
+pub fn right_jacobian_inverse[T: Real](v: Vec3[T]) -> Mat3[T] {
+  half = halved(v.z)
+  # `(1 - half_cotangent(half)) / v.z^2`, without the subtraction of nearly equal numbers.
+  quarter = Coefficient.sinc(halved(half))
+  k = halved(quarter.mul(quarter)).sub(Coefficient.sine_defect(half)).div(
+    Coefficient.sinc(half).mul(Real.from_int(4)),
+  )
+  column = turn(v.z.mul(k), Real.from_float(-0.5), Vec2(x: v.x, y: v.y))
+  upper(half_cotangent(half), half, column)
+}
+
+## The covariance of a change measured in the child frame, as this module does, expressed along the
+## axes of the parent frame, as `geometry_msgs/PoseWithCovariance` of ROS does. To first order.
+pub fn covariance_in_parent[T: Real](a: Se2[T], covariance: Mat3[T]) -> Mat3[T] {
+  conjugated(a.r, covariance)
+}
+
+## The inverse of `covariance_in_parent`.
+pub fn covariance_in_child[T: Real](a: Se2[T], covariance: Mat3[T]) -> Mat3[T] {
+  conjugated(a.r.inverse(), covariance)
+}
+
+fn conjugated[T: Real](r: So2[T], covariance: Mat3[T]) -> Mat3[T] {
+  j = block(r, Vec2.zero())
+  j.mul(covariance).mul(j.transpose())
+}

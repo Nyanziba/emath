@@ -1,0 +1,46 @@
+# The two functions that the exponential maps and their derivatives are built from. Both are smooth
+# at 0, where the usual formulas divide 0 by 0. For small angles they are power series in the square
+# of the angle, long enough that a number carrying a derivative also gets it right.
+
+import Math.Numeric.{Num, Real}
+
+## `sin(x) / x`, and 1 at 0.
+pub fn sinc[T: Real](x: T) -> T {
+  if is_small(x) {
+    one: T = Num.one()
+    square = x.mul(x)
+    one.sub(square.mul(series(square)))
+  } else {
+    Real.sin(x).div(x)
+  }
+}
+
+## `(x - sin(x)) / x^3`, and 1/6 at 0.
+pub fn sine_defect[T: Real](x: T) -> T {
+  square = x.mul(x)
+  if is_small(x) { series(square) } else { x.sub(Real.sin(x)).div(square.mul(x)) }
+}
+
+# Below 1, the first omitted term of `series` is less than a rounding of the sum. Above 1,
+# `x - sin(x)` loses less than 3 bits.
+fn is_small[T: Real](x: T) -> Bool {
+  one: T = Num.one()
+  x.mul(x).less_than(one)
+}
+
+# `1/3! - s/5! + s^2/7! - ... - s^7/17!`.
+fn series[T: Real](s: T) -> T {
+  a7: T = Real.from_float(2.8114572543455206e-15)
+  a6 = step(7.647163731819816e-13, s, a7)
+  a5 = step(1.6059043836821613e-10, s, a6)
+  a4 = step(2.505210838544172e-8, s, a5)
+  a3 = step(2.7557319223985893e-6, s, a4)
+  a2 = step(1.984126984126984e-4, s, a3)
+  a1 = step(0.008333333333333333, s, a2)
+  step(0.16666666666666666, s, a1)
+}
+
+fn step[T: Real](coefficient: Float, s: T, rest: T) -> T {
+  c: T = Real.from_float(coefficient)
+  c.sub(s.mul(rest))
+}

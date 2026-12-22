@@ -1,0 +1,93 @@
+# Rotations of the plane, SO(2).
+#
+# ```emela
+# import Lie.So2
+#
+# quarter = So2.from_angle(1.5707963267948966)
+# quarter.act(Vec2(x: 1.0, y: 0.0)) # about (0, 1)
+# ```
+#
+# Angles are in radians, and a positive angle turns counterclockwise, from x to y (ROS REP 103).
+# The tangent space is the angle, so `exp` and `log` are `from_angle` and `angle`.
+
+import Linalg.Mat2.{Mat2}
+import Linalg.Vec2.{Vec2}
+import Math.Numeric.{Num, Real}
+
+## A rotation. It holds the cosine and the sine, whose squares add up to 1.
+pub opaque type So2[T](c: T, s: T)
+  derive Eq, Show
+
+## The rotation that moves nothing.
+pub fn identity[T: Num]() -> So2[T] {
+  So2(c: Num.one(), s: Num.zero())
+}
+
+## The rotation by `angle`.
+pub fn from_angle[T: Real](angle: T) -> So2[T] {
+  So2(c: Real.cos(angle), s: Real.sin(angle))
+}
+
+## The rotation that takes the x axis to the direction of `v`. `None` if the length of `v` is 0 or
+## not a number.
+pub fn from_direction[T: Real](v: Vec2[T]) -> Option[So2[T]] {
+  v.normalized().map(|u| So2(c: u.x, s: u.y))
+}
+
+## The angle, from `-π` to `π`.
+pub fn angle[T: Real](r: So2[T]) -> T {
+  Real.atan2(r.s, r.c)
+}
+
+## The cosine of the angle.
+pub fn cos[T](r: So2[T]) -> T {
+  r.c
+}
+
+## The sine of the angle.
+pub fn sin[T](r: So2[T]) -> T {
+  r.s
+}
+
+## The rotation by `b`, then by `a`.
+pub fn compose[T: Real](a: So2[T], b: So2[T]) -> So2[T] {
+  renormalized(a.c.mul(b.c).sub(a.s.mul(b.s)), a.s.mul(b.c).add(a.c.mul(b.s)))
+}
+
+# One step of Newton's method for the inverse of the length. The length is 1 up to rounding, so one
+# step is enough to keep errors from growing over many products.
+fn renormalized[T: Real](c: T, s: T) -> So2[T] {
+  three: T = Real.from_int(3)
+  k = three.sub(c.mul(c).add(s.mul(s))).mul(Real.from_float(0.5))
+  So2(c: c.mul(k), s: s.mul(k))
+}
+
+## The rotation that undoes `r`.
+pub fn inverse[T: Real](r: So2[T]) -> So2[T] {
+  So2(c: r.c, s: r.s.neg())
+}
+
+## The rotation from `a` to `b`: `a.inverse().compose(b)`.
+pub fn between[T: Real](a: So2[T], b: So2[T]) -> So2[T] {
+  compose(inverse(a), b)
+}
+
+## The vector `v` rotated.
+pub fn act[T: Num](r: So2[T], v: Vec2[T]) -> Vec2[T] {
+  Vec2(x: r.c.mul(v.x).sub(r.s.mul(v.y)), y: r.s.mul(v.x).add(r.c.mul(v.y)))
+}
+
+## The rotation as a matrix.
+pub fn to_matrix[T: Real](r: So2[T]) -> Mat2[T] {
+  Mat2(m00: r.c, m01: r.s.neg(), m10: r.s, m11: r.c)
+}
+
+## `r` turned further by `delta`.
+pub fn retract[T: Real](r: So2[T], delta: T) -> So2[T] {
+  compose(r, from_angle(delta))
+}
+
+## The angle from `a` to `b`, from `-π` to `π`. `a.retract(a.local(b))` is `b`.
+pub fn local[T: Real](a: So2[T], b: So2[T]) -> T {
+  angle(between(a, b))
+}

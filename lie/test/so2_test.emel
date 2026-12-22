@@ -1,0 +1,53 @@
+import Autodiff.Dual
+import Linalg.Vec2.{Vec2}
+import So2
+import So2.{So2}
+import Support
+
+@test
+fn a_positive_angle_turns_from_x_to_y() {
+  quarter = So2.from_angle(1.5707963267948966)
+  v = quarter.act(Vec2(x: 1.0, y: 0.0))
+  assert v.y == 1.0
+  assert Float.abs(v.x) < 1.0e-16
+}
+
+@test
+fn angle_undoes_from_angle() {
+  Support.angles().each(|a| {
+    assert Float.abs(So2.from_angle(a).angle() - a) <= 4.5e-16
+  })
+}
+
+@test
+fn from_direction_ignores_the_length() {
+  assert So2.from_direction(Vec2(x: 0.0, y: 5.0)).map(So2.sin) == Some(1.0)
+  assert So2.from_direction(Vec2(x: 0.0, y: 0.0)) == None
+  assert So2.from_direction(Vec2(x: 0.0 / 0.0, y: 1.0)) == None
+}
+
+@test
+fn local_takes_the_short_way_around() {
+  a = So2.from_angle(3.0)
+  b = So2.from_angle(-3.0)
+  assert Float.abs(a.local(b) - 0.28318530717958648) < 1.0e-15
+  assert Float.abs(a.retract(a.local(b)).angle() + 3.0) < 1.0e-15
+}
+
+fn repeat(r: So2[Float], by: So2[Float], times: Int) -> So2[Float] {
+  if times == 0 { r } else { repeat(r.compose(by), by, times - 1) }
+}
+
+@test
+fn the_length_stays_1_over_many_products() {
+  r = repeat(So2.identity(), So2.from_angle(0.1), 100000)
+  assert Float.abs(r.cos() * r.cos() + r.sin() * r.sin() - 1.0) < 1.0e-15
+}
+
+@test
+fn the_derivative_of_the_angle_is_1() {
+  Support.angles().each(|a| {
+    slope = Dual.derivative(|x| So2.from_angle(x).angle(), a)
+    assert Float.abs(slope - 1.0) < 1.0e-15
+  })
+}
