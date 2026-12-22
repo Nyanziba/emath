@@ -6,18 +6,21 @@
 
 | Pome | 中身 | 状態 |
 |---|---|---|
-| `linalg` | ベクトル、行列、分解 | 作成中 |
-| `lie` | `SO2`、`SE2`、`SO3`、`SE3` | 未着手 |
+| `linalg` | ベクトル、行列、Cholesky 分解、QR 分解 | 作成中 |
+| `autodiff` | 微分を運ぶ数 | 作成中 |
+| `lie` | 平面の回転 `So2` と姿勢 `Se2` | 作成中。3D は未着手 |
 | `factor-graph` | 因子グラフと非線形最小二乗 | 未着手 |
 
 経路生成、制御、SLAM は、別のリポジトリ `emela-robotics` に置く予定です。
+
+座標系、単位、並び順は ROS 2 に合わせています。
 
 ## 試す
 
 まだ版を出していないので、`Nyanziba/x` を隣に `emela-x` という名前で clone し、`feat/math` ブランチにしておきます。
 
 ```sh
-cd linalg
+cd lie
 emela pome install
 emela test
 ```
