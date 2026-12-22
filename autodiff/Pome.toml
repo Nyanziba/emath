@@ -1,0 +1,10 @@
+[pome]
+name = "github.com/Nyanziba/emath/autodiff"
+version = "0.1.0"
+emela = "0.29.2"
+
+[dependencies]
+"github.com/Nyanziba/x/math" = "v0.1.0"
+
+[replace]
+"github.com/Nyanziba/x/math" = { path = "../../emela-x/math" }

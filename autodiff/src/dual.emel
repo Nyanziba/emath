@@ -1,0 +1,96 @@
+# Numbers that carry a derivative. A function written for `T: Real` gives its value and its
+# derivative at once when it is called with them (forward-mode automatic differentiation).
+#
+# ```emela
+# import Autodiff.Dual
+#
+# Dual.derivative(|x| x.mul(x), 3.0) # 6.0
+# ```
+#
+# A function of several arguments is differentiated by one at a time: that argument is a `variable`
+# and the others are `constant`. `Dual[Dual[Float]]` gives second derivatives.
+#
+# A comparison looks only at the value, so the derivative is that of the branch taken.
+
+import Math.Numeric.{Num, Real}
+
+## A value, and its derivative by the chosen variable.
+pub type Dual[T](value: T, slope: T)
+  derive Eq, Show
+
+## `x` as a value that does not depend on the variable.
+pub fn constant[T: Num](x: T) -> Dual[T] {
+  Dual(value: x, slope: Num.zero())
+}
+
+## `x` as the variable itself.
+pub fn variable[T: Num](x: T) -> Dual[T] {
+  Dual(value: x, slope: Num.one())
+}
+
+## The derivative of `f` at `x`.
+pub fn derivative[T: Num](f: fn(Dual[T]) -> Dual[T], x: T) -> T {
+  f(variable(x)).slope
+}
+
+impl Dual[T: Num]: Num {
+  fn zero() { constant(Num.zero()) }
+  fn one() { constant(Num.one()) }
+  fn add(self, other) {
+    Dual(value: self.value.add(other.value), slope: self.slope.add(other.slope))
+  }
+  fn sub(self, other) {
+    Dual(value: self.value.sub(other.value), slope: self.slope.sub(other.slope))
+  }
+  fn mul(self, other) {
+    Dual(
+      value: self.value.mul(other.value),
+      slope: self.slope.mul(other.value).add(self.value.mul(other.slope)),
+    )
+  }
+}
+
+impl Dual[T: Real]: Real {
+  fn from_int(n) { constant(Real.from_int(n)) }
+  fn from_float(x) { constant(Real.from_float(x)) }
+  fn neg(self) { Dual(value: self.value.neg(), slope: self.slope.neg()) }
+  fn div(self, other) {
+    quotient = self.value.div(other.value)
+    Dual(value: quotient, slope: self.slope.sub(quotient.mul(other.slope)).div(other.value))
+  }
+  fn less_than(self, other) { self.value.less_than(other.value) }
+  # The slope at 0 is infinite, or not a number when `x` does not change.
+  fn sqrt(x) {
+    root = Real.sqrt(x.value)
+    Dual(value: root, slope: x.slope.div(root.add(root)))
+  }
+  fn sin(x) { Dual(value: Real.sin(x.value), slope: x.slope.mul(Real.cos(x.value))) }
+  fn cos(x) { Dual(value: Real.cos(x.value), slope: x.slope.mul(Real.sin(x.value)).neg()) }
+  fn tan(x) {
+    t = Real.tan(x.value)
+    Dual(value: t, slope: x.slope.mul(one_plus_square(t)))
+  }
+  fn asin(x) { Dual(value: Real.asin(x.value), slope: x.slope.div(cofunction(x.value))) }
+  fn acos(x) { Dual(value: Real.acos(x.value), slope: x.slope.div(cofunction(x.value)).neg()) }
+  fn atan(x) { Dual(value: Real.atan(x.value), slope: x.slope.div(one_plus_square(x.value))) }
+  fn atan2(y, x) {
+    Dual(
+      value: Real.atan2(y.value, x.value),
+      slope: x.value.mul(y.slope).sub(y.value.mul(x.slope)).div(
+        x.value.mul(x.value).add(y.value.mul(y.value)),
+      ),
+    )
+  }
+  fn pi() { constant(Real.pi()) }
+}
+
+fn one_plus_square[T: Num](x: T) -> T {
+  one: T = Num.one()
+  one.add(x.mul(x))
+}
+
+# `sqrt(1 - x * x)`, as a product so that it does not cancel near 1.
+fn cofunction[T: Real](x: T) -> T {
+  one: T = Num.one()
+  Real.sqrt(one.sub(x).mul(one.add(x)))
+}

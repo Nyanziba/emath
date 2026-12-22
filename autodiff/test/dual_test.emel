@@ -1,0 +1,49 @@
+import Dual
+import Dual.{Dual}
+import Math.Numeric.{Num, Real}
+
+fn is_close(a: Float, b: Float) -> Bool {
+  Float.abs(a - b) <= 4.0e-16 * Float.max(1.0, Float.abs(b))
+}
+
+@test
+fn arithmetic() {
+  assert Dual.derivative(|x| x.mul(x).mul(x), 2.0) == 12.0
+  assert Dual.derivative(|x| x.sub(Real.from_int(5)).neg(), 2.0) == -1.0
+  assert Dual.derivative(|x| Dual.constant(1.0).div(x), 2.0) == -0.25
+  assert Dual.derivative(|x| x.div(x.add(Num.one())), 1.0) == 0.25
+  assert Dual.derivative(|_| Real.pi(), 1.0) == 0.0
+}
+
+@test
+fn functions() {
+  # The derivatives at 0.5, from their formulas with 20 digits.
+  assert is_close(Dual.derivative(|x| Real.sqrt(x), 0.5), 0.70710678118654752440)
+  assert is_close(Dual.derivative(|x| Real.sin(x), 0.5), 0.87758256189037271612)
+  assert is_close(Dual.derivative(|x| Real.cos(x), 0.5), -0.47942553860420300027)
+  assert is_close(Dual.derivative(|x| Real.tan(x), 0.5), 1.2984464104095248)
+  assert is_close(Dual.derivative(|x| Real.asin(x), 0.5), 1.1547005383792515290)
+  assert is_close(Dual.derivative(|x| Real.acos(x), 0.5), -1.1547005383792515290)
+  assert is_close(Dual.derivative(|x| Real.atan(x), 0.5), 0.8)
+}
+
+@test
+fn atan2_by_each_argument() {
+  assert Dual.derivative(|y| Real.atan2(y, Dual.constant(1.0)), 2.0) == 0.2
+  assert Dual.derivative(|x| Real.atan2(Dual.constant(2.0), x), 1.0) == -0.4
+  # The derivative does not jump where the value does.
+  assert Dual.derivative(|y| Real.atan2(y, Dual.constant(-1.0)), 0.0) == -1.0
+}
+
+@test
+fn a_comparison_picks_a_branch() {
+  absolute = |x: Dual[Float]| if x.less_than(Num.zero()) { x.neg() } else { x }
+  assert Dual.derivative(absolute, -3.0) == -1.0
+  assert Dual.derivative(absolute, 3.0) == 1.0
+}
+
+@test
+fn second_derivative() {
+  slope = |x: Dual[Float]| Dual.derivative(|y| y.mul(y).mul(y), x)
+  assert Dual.derivative(slope, 2.0) == 12.0
+}
