@@ -80,3 +80,29 @@ fn matrices_of_three_rows() {
   u = Vec3(x: 1.0, y: 2.0, z: 3.0)
   assert Mat3.outer(u, u).determinant() == 0.0
 }
+
+@test
+fn normalizes_very_large_and_very_small_vectors() {
+  assert Vec2(x: 3.0e200, y: 4.0e200).normalized() == Some(Vec2(x: 0.6, y: 0.8))
+  assert Vec2(x: 0.0, y: -2.0e-162).normalized() == Some(Vec2(x: 0.0, y: -1.0))
+  assert Vec3(x: 0.0, y: 3.0e-200, z: 4.0e-200).normalized().map(
+    |v| Float.abs(v.norm() - 1.0) < 1.0e-15,
+  )
+    == Some(True)
+  assert Vec3(x: 0.0, y: 1.0e300, z: 0.0).normalized() == Some(Vec3(x: 0.0, y: 1.0, z: 0.0))
+  assert Vec2(x: 1.0 / 0.0, y: 1.0).normalized() == None
+  assert Vec2(x: 0.0 / 0.0, y: 1.0).normalized() == None
+}
+
+@test
+fn inverts_very_large_and_very_small_matrices() {
+  [1.0e160, 1.0e-161, -1.0e110, 1.0].each(|s| {
+    i2: Mat2[Float] = Mat2.identity()
+    i3: Mat3[Float] = Mat3.identity()
+    two = i2.scale(s)
+    three = i3.scale(s)
+    assert two.inverse().map(|m| Float.abs(m.mul(two).m00 - 1.0) < 1.0e-15) == Some(True)
+    assert three.inverse().map(|m| Float.abs(m.mul(three).m22 - 1.0) < 1.0e-15) == Some(True)
+  })
+  assert Mat2(m00: 1.0e160, m01: 1.0e160, m10: 1.0e160, m11: 1.0e160).inverse() == None
+}

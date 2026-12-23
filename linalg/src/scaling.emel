@@ -1,0 +1,26 @@
+# For products of components that would overflow or lose digits. The functions that divide by such a
+# product scale their argument first, but only when it is out of range, so that ordinary values pay
+# one comparison.
+
+import Math.Numeric.{Num, Real}
+
+## Whether the size of `x`, a product of up to three components, is neither so large nor so small
+## that rounding or overflow spoils it. `False` for 0 and for a value that is not a number.
+pub fn in_range[T: Real](x: T) -> Bool {
+  size = absolute(x)
+  least: T = Real.from_float(1.0e-150)
+  least.less_than(size) && size.less_than(Real.from_float(1.0e150))
+}
+
+## The largest absolute value in `xs`. 0 if there is none.
+pub fn largest[T: Real](xs: List[T]) -> T {
+  zero: T = Num.zero()
+  xs.fold(from: zero, f: |most: T, x: T| {
+    size = absolute(x)
+    if most.less_than(size) { size } else { most }
+  })
+}
+
+fn absolute[T: Real](x: T) -> T {
+  if x.less_than(Num.zero()) { x.neg() } else { x }
+}
