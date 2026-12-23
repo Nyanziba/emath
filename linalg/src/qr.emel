@@ -14,6 +14,7 @@ import Math.Numeric.{Num, Real}
 import Matrix.{Matrix}
 import Vector.{Vector}
 import Matrix
+import Scaling
 import Vector
 
 # The reflection `I - factor * v * transpose(v)`.
@@ -57,6 +58,20 @@ fn factor_columns[T: Real](
 # The reflection that takes `x` to `(pivot, 0, ..., 0)`. The sign of `pivot` is opposite to that of
 # the first element, so their difference does not cancel.
 fn reflection_of[T: Real](x: List[T]) -> (Reflection[T], T) {
+  if Scaling.in_range(dot(x, x, Num.zero())) {
+    plain_reflection_of(x)
+  } else {
+    largest = Scaling.largest(x)
+    if Real.less_than(Num.zero(), largest) {
+      (h, pivot) = plain_reflection_of(x.map(|a| a.div(largest)))
+      (h, pivot.mul(largest))
+    } else {
+      plain_reflection_of(x)
+    }
+  }
+}
+
+fn plain_reflection_of[T: Real](x: List[T]) -> (Reflection[T], T) {
   zero: T = Num.zero()
   one: T = Num.one()
   x match {
@@ -120,9 +135,10 @@ fn prepend_zeros[T: Num](count: Int, row: List[T]) -> List[T] {
 }
 
 ## The `x` that makes the length of `A * x - b` smallest. `None` if an element of the diagonal of
-## `R` is 0 or not a number: the columns of `A` are then dependent. Columns that are only nearly
-## dependent give an answer with a large error. A defect if `b` does not have as many elements as
-## `A` has rows.
+## `R` is 0 or not a number: the columns of `A` are then dependent. This does not find all dependent
+## columns. Rounding often leaves a small number in place of the 0, and the answer then has very
+## large elements, as it does for columns that are only nearly dependent. A defect if `b` does not
+## have as many elements as `A` has rows.
 pub fn solve[T: Real](q: Qr[T], b: Vector[T]) -> Option[Vector[T]] {
   if b.size() != q.size {
     panic("Qr.solve was given #{q.size} by #{q.columns} and a vector of #{b.size()}")

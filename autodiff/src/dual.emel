@@ -3,6 +3,7 @@
 #
 # ```emela
 # import Autodiff.Dual
+# import Math.Numeric.{Num}
 #
 # Dual.derivative(|x| x.mul(x), 3.0) # 6.0
 # ```
@@ -10,7 +11,11 @@
 # A function of several arguments is differentiated by one at a time: that argument is a `variable`
 # and the others are `constant`. `Dual[Dual[Float]]` gives second derivatives.
 #
-# A comparison looks only at the value, so the derivative is that of the branch taken.
+# `less_than` looks only at the value, so the derivative is that of the branch taken. `==` compares
+# the slopes too.
+#
+# Where a derivative is infinite, as that of `sqrt` at 0 and of `asin` and `acos` at 1 and -1, the
+# slope of an argument that does not change is not a number, and neither is that of a sum it is in.
 
 import Math.Numeric.{Num, Real}
 

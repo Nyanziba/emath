@@ -8,6 +8,7 @@
 # ```
 
 import Math.Numeric.{Num, Real}
+import Scaling
 
 ## A vector with the components `x`, `y` and `z`.
 pub type Vec3[T](x: T, y: T, z: T)
@@ -62,13 +63,19 @@ pub fn norm[T: Real](v: Vec3[T]) -> T {
   Real.sqrt(norm_squared(v))
 }
 
-## The vector of length 1 in the direction of `v`. `None` if the length is 0 or not a number.
+## The vector of length 1 in the direction of `v`. `None` if `v` is 0 or holds a value that is not
+## finite.
 pub fn normalized[T: Real](v: Vec3[T]) -> Option[Vec3[T]] {
-  length = norm(v)
-  zero: T = Num.zero()
-  if zero.less_than(length) {
-    Some(Vec3(x: v.x.div(length), y: v.y.div(length), z: v.z.div(length)))
+  if Scaling.in_range(norm_squared(v)) {
+    Some(over_norm(v))
   } else {
-    None
+    largest = Scaling.largest([v.x, v.y, v.z])
+    scaled = Vec3(x: v.x.div(largest), y: v.y.div(largest), z: v.z.div(largest))
+    if Scaling.in_range(norm_squared(scaled)) { Some(over_norm(scaled)) } else { None }
   }
+}
+
+fn over_norm[T: Real](v: Vec3[T]) -> Vec3[T] {
+  length = norm(v)
+  Vec3(x: v.x.div(length), y: v.y.div(length), z: v.z.div(length))
 }

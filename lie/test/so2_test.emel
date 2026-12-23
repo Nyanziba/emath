@@ -51,3 +51,11 @@ fn the_derivative_of_the_angle_is_1() {
     assert Float.abs(slope - 1.0) < 1.0e-15
   })
 }
+
+@test
+fn the_direction_of_very_long_and_very_short_vectors() {
+  [1.0e200, 1.0e-200].each(|s| {
+    r = So2.from_direction(Vec2(x: 0.0, y: s))
+    assert r.map(|q| q.angle()) == Some(1.5707963267948966)
+  })
+}

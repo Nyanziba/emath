@@ -8,6 +8,7 @@
 # ```
 
 import Math.Numeric.{Num, Real}
+import Scaling
 import Vec3.{Vec3}
 
 ## A matrix. The field `mij` is the element of row `i` and column `j`, both 0-based.
@@ -179,23 +180,61 @@ pub fn determinant[T: Num](m: Mat3[T]) -> T {
 pub fn inverse[T: Real](m: Mat3[T]) -> Option[Mat3[T]] {
   c = adjugate(m)
   d = determinant_from(m, c)
+  if Scaling.in_range(d) {
+    Some(over_determinant(c, d))
+  } else {
+    scaled_inverse(m)
+  }
+}
+
+# The inverse by way of `m` divided by its largest element, whose determinant does not overflow.
+fn scaled_inverse[T: Real](m: Mat3[T]) -> Option[Mat3[T]] {
+  largest = Scaling.largest([m.m00, m.m01, m.m02, m.m10, m.m11, m.m12, m.m20, m.m21, m.m22])
+  s = Mat3(
+    m00: m.m00.div(largest),
+    m01: m.m01.div(largest),
+    m02: m.m02.div(largest),
+    m10: m.m10.div(largest),
+    m11: m.m11.div(largest),
+    m12: m.m12.div(largest),
+    m20: m.m20.div(largest),
+    m21: m.m21.div(largest),
+    m22: m.m22.div(largest),
+  )
+  c = adjugate(s)
+  d = determinant_from(s, c)
   if is_nonzero(d) {
+    i = over_determinant(c, d)
     Some(
       Mat3(
-        m00: c.m00.div(d),
-        m01: c.m01.div(d),
-        m02: c.m02.div(d),
-        m10: c.m10.div(d),
-        m11: c.m11.div(d),
-        m12: c.m12.div(d),
-        m20: c.m20.div(d),
-        m21: c.m21.div(d),
-        m22: c.m22.div(d),
+        m00: i.m00.div(largest),
+        m01: i.m01.div(largest),
+        m02: i.m02.div(largest),
+        m10: i.m10.div(largest),
+        m11: i.m11.div(largest),
+        m12: i.m12.div(largest),
+        m20: i.m20.div(largest),
+        m21: i.m21.div(largest),
+        m22: i.m22.div(largest),
       ),
     )
   } else {
     None
   }
+}
+
+fn over_determinant[T: Real](c: Mat3[T], d: T) -> Mat3[T] {
+  Mat3(
+    m00: c.m00.div(d),
+    m01: c.m01.div(d),
+    m02: c.m02.div(d),
+    m10: c.m10.div(d),
+    m11: c.m11.div(d),
+    m12: c.m12.div(d),
+    m20: c.m20.div(d),
+    m21: c.m21.div(d),
+    m22: c.m22.div(d),
+  )
 }
 
 # `False` for a value that is not a number.

@@ -97,7 +97,7 @@ trait を通すことの速さは、3×3 の行列の積で確かめました（
 `Vector[T]` と `Matrix[T]` を、`Array[T]` を行優先で並べた opaque 型にします。大きさは実行時に持ちます。
 
 - 作る：`Matrix.from_rows`、`Matrix.tabulate(rows, columns, f)`、`identity`、`zeros`
-- 計算：4.1 と同じ名前の関数と、部分行列の取り出し
+- 計算：`Vector` は 4.1 の `normalized` 以外、`Matrix` は `add`、`sub`、`scale`、`mul`、`mul_vec`、`transpose` と、部分行列の取り出し。行列式と逆行列は、分解から求める
 
 `Array.set` は、js ではいつも配列全体を写します。そのため、内側のループで 1 要素ずつ書き換える書き方はしません。行や列をまとめて作ります。
 
