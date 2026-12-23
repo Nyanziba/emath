@@ -1,0 +1,405 @@
+# The order in which the unknowns are eliminated.
+#
+# Eliminating an unknown ties all of its neighbors to each other, and each new tie costs memory and
+# time. The minimum degree rule keeps the ties few: it always takes an unknown that has the least
+# neighbors at that moment.
+#
+# The ties are not written out one by one. Unknowns that are all tied to each other are kept as one
+# group, and an unknown lists the groups it is in. The cliques that come in are the first groups,
+# and the neighbors of an eliminated unknown are a new one. The first degrees are exact. Later ones
+# are bounds from above, which count a neighbor twice when it is in two groups. This is the method of
+# AMD (Amestoy, Davis and Duff, 1996), whose groups are called elements.
+
+import Std.Array.{Array}
+import Table
+
+## An unknown, and the later ones that it was tied to when it was eliminated. `weight` is the sum of
+## their sizes.
+pub type Step(unknown: Int, neighbors: List[Int], weight: Int)
+  derive Eq, Show
+
+## Eliminates the unknowns `0` to `sizes.size() - 1`, and those in `last` after all others. Each of
+## `cliques` lists unknowns that are tied to each other, none of them twice. The last step comes
+## first in the result.
+pub fn minimum_degree(sizes: Array[Int], cliques: List[List[Int]], last: List[Int]) -> List[Step] {
+  n = sizes.size()
+  total = sizes.fold(0, |a, b| a + b)
+  groups = n + cliques.length()
+  weights = weighed(cliques, n, sizes, Table.repeat(0, groups))
+  member_of = joined(cliques, n, Table.repeat([], n))
+  members = listed(cliques, n, Table.repeat([], groups))
+  marks = Table.repeat(-1, n)
+  degrees = first_degrees(n - 1, member_of, members, sizes, marks, Table.repeat(0, n))
+  # No degree is more than `total`, so these buckets come after those of all other unknowns.
+  delays = delayed(last, total + 1, Table.repeat(0, n))
+  steps = eliminate(
+    sizes,
+    delays,
+    0,
+    2 * total + 1,
+    total,
+    sorted_in(n - 1, delays, degrees, Table.repeat([], 2 * total + 2)),
+    degrees,
+    member_of,
+    members,
+    weights,
+    Table.repeat(0, groups),
+    Table.repeat(-1, n),
+    [],
+  )
+  if steps.length() != n {
+    panic("Ordering: #{steps.length()} of #{n} unknowns were eliminated")
+  }
+  steps
+}
+
+# The groups of the cliques have the numbers from `group` on. Those before are for the groups that
+# the elimination makes, each with the number of its unknown.
+
+fn weighed(
+  cliques: List[List[Int]],
+  group: Int,
+  sizes: Array[Int],
+  weights: Array[Array[Int]],
+) -> Array[Array[Int]] {
+  cliques match {
+    [] -> weights
+    [c, ..rest] -> {
+      weighed(rest, group + 1, sizes, Table.set(weights, group, weight_of(c, sizes, 0)))
+    }
+  }
+}
+
+fn listed(
+  cliques: List[List[Int]],
+  group: Int,
+  members: Array[Array[List[Int]]],
+) -> Array[Array[List[Int]]] {
+  cliques match {
+    []          -> members
+    [c, ..rest] -> listed(rest, group + 1, Table.set(members, group, c))
+  }
+}
+
+# For each unknown, the groups that it is in.
+fn joined(
+  cliques: List[List[Int]],
+  group: Int,
+  member_of: Array[Array[List[Int]]],
+) -> Array[Array[List[Int]]] {
+  cliques match {
+    []          -> member_of
+    [c, ..rest] -> joined(rest, group + 1, joined_by(c, group, member_of))
+  }
+}
+
+fn joined_by(
+  vs: List[Int],
+  group: Int,
+  member_of: Array[Array[List[Int]]],
+) -> Array[Array[List[Int]]] {
+  vs match {
+    []          -> member_of
+    [v, ..rest] -> joined_by(rest, group, Table.push(member_of, v, group))
+  }
+}
+
+# These are exact. Counting an unknown once for each shared group here gives a worse order.
+fn first_degrees(
+  v: Int,
+  member_of: Array[Array[List[Int]]],
+  members: Array[Array[List[Int]]],
+  sizes: Array[Int],
+  marks: Array[Array[Int]],
+  degrees: Array[Array[Int]],
+) -> Array[Array[Int]] {
+  if v < 0 {
+    degrees
+  } else {
+    (seen, marks1) = united(Table.at(member_of, v), members, v, Table.set(marks, v, v), [])
+    degrees1 = Table.set(degrees, v, weight_of(seen, sizes, 0))
+    first_degrees(v - 1, member_of, members, sizes, marks1, degrees1)
+  }
+}
+
+fn delayed(last: List[Int], delay: Int, delays: Array[Array[Int]]) -> Array[Array[Int]] {
+  last match {
+    []          -> delays
+    [v, ..rest] -> delayed(rest, delay, Table.set(delays, v, delay))
+  }
+}
+
+# From the last unknown, so that the first one is at the head.
+fn sorted_in(
+  v: Int,
+  delays: Array[Array[Int]],
+  degrees: Array[Array[Int]],
+  buckets: Array[Array[List[Int]]],
+) -> Array[Array[List[Int]]] {
+  if v < 0 {
+    buckets
+  } else {
+    buckets1 = Table.push(buckets, Table.at(delays, v) + Table.at(degrees, v), v)
+    sorted_in(v - 1, delays, degrees, buckets1)
+  }
+}
+
+fn weight_of(unknowns: List[Int], sizes: Array[Int], acc: Int) -> Int {
+  unknowns match {
+    []          -> acc
+    [v, ..rest] -> weight_of(rest, sizes, acc + size_of(sizes, v))
+  }
+}
+
+fn size_of(sizes: Array[Int], unknown: Int) -> Int {
+  sizes.get(unknown) match {
+    Some(n) -> n
+    None    -> panic("Ordering: there is no unknown #{unknown}")
+  }
+}
+
+# `buckets` lists the unknowns by the sum of their degree and their delay in `delays`. No such sum
+# is less than `least` or more than `most`. `left` is the weight of the unknowns that are not
+# eliminated. An unknown is listed once for each degree it has had, and only the present one, in
+# `degrees`, counts. The degree of an eliminated unknown is -1.
+#
+# An unknown is tied to the `members` of each of the groups in `member_of`, whose weights are in
+# `weights`. `outside` and `marks` are working space.
+fn eliminate(
+  sizes: Array[Int],
+  delays: Array[Array[Int]],
+  least: Int,
+  most: Int,
+  left: Int,
+  buckets: Array[Array[List[Int]]],
+  degrees: Array[Array[Int]],
+  member_of: Array[Array[List[Int]]],
+  members: Array[Array[List[Int]]],
+  weights: Array[Array[Int]],
+  outside: Array[Array[Int]],
+  marks: Array[Array[Int]],
+  done: List[Step],
+) -> List[Step] {
+  if least > most {
+    done
+  } else {
+    Table.at(buckets, least) match {
+      [] -> eliminate(
+        sizes,
+        delays,
+        least + 1,
+        most,
+        left,
+        buckets,
+        degrees,
+        member_of,
+        members,
+        weights,
+        outside,
+        marks,
+        done,
+      )
+      [v, ..rest] -> {
+        buckets1 = Table.set(buckets, least, rest)
+        if Table.at(degrees, v) + Table.at(delays, v) != least {
+          eliminate(
+            sizes,
+            delays,
+            least,
+            most,
+            left,
+            buckets1,
+            degrees,
+            member_of,
+            members,
+            weights,
+            outside,
+            marks,
+            done,
+          )
+        } else {
+          own = Table.at(member_of, v)
+          (neighbors, marks1) = united(own, members, v, Table.set(marks, v, v), [])
+          weight = weight_of(neighbors, sizes, 0)
+          left1 = left - size_of(sizes, v)
+          around = [v, ..neighbors]
+          # The groups of `v` have nothing outside the new one and `v` itself, so `updated` drops
+          # them.
+          outside1 = with_weights(around, member_of, weights, outside)
+          outside2 = less_sizes(around, member_of, sizes, outside1)
+          (least1, buckets2, degrees1, member_of1) = updated(
+            neighbors,
+            v,
+            weight,
+            left1,
+            sizes,
+            delays,
+            outside2,
+            least,
+            buckets1,
+            Table.set(degrees, v, -1),
+            member_of,
+          )
+          eliminate(
+            sizes,
+            delays,
+            least1,
+            most,
+            left1,
+            buckets2,
+            degrees1,
+            member_of1,
+            Table.set(members, v, neighbors),
+            Table.set(weights, v, weight),
+            outside2,
+            marks1,
+            [Step(unknown: v, neighbors:, weight:), ..done],
+          )
+        }
+      }
+    }
+  }
+}
+
+# The members of all of `groups` that do not have the mark `v` yet. Marks them.
+fn united(
+  groups: List[Int],
+  members: Array[Array[List[Int]]],
+  v: Int,
+  marks: Array[Array[Int]],
+  acc: List[Int],
+) -> (List[Int], Array[Array[Int]]) {
+  groups match {
+    [] -> (acc, marks)
+    [e, ..rest] -> {
+      (acc1, marks1) = fresh(Table.at(members, e), v, marks, acc)
+      united(rest, members, v, marks1, acc1)
+    }
+  }
+}
+
+fn fresh(
+  candidates: List[Int],
+  v: Int,
+  marks: Array[Array[Int]],
+  acc: List[Int],
+) -> (List[Int], Array[Array[Int]]) {
+  candidates match {
+    [] -> (acc, marks)
+    [u, ..rest] -> if Table.at(marks, u) == v {
+      fresh(rest, v, marks, acc)
+    } else {
+      fresh(rest, v, Table.set(marks, u, v), [u, ..acc])
+    }
+  }
+}
+
+# Writes the weight of each group that one of `vs` is in.
+fn with_weights(
+  vs: List[Int],
+  member_of: Array[Array[List[Int]]],
+  weights: Array[Array[Int]],
+  outside: Array[Array[Int]],
+) -> Array[Array[Int]] {
+  vs match {
+    [] -> outside
+    [v, ..rest] -> {
+      with_weights(rest, member_of, weights, copied(Table.at(member_of, v), weights, outside))
+    }
+  }
+}
+
+fn copied(
+  groups: List[Int],
+  weights: Array[Array[Int]],
+  outside: Array[Array[Int]],
+) -> Array[Array[Int]] {
+  groups match {
+    []          -> outside
+    [e, ..rest] -> copied(rest, weights, Table.set(outside, e, Table.at(weights, e)))
+  }
+}
+
+# Subtracts the size of each of `vs` from the groups it is in.
+fn less_sizes(
+  vs: List[Int],
+  member_of: Array[Array[List[Int]]],
+  sizes: Array[Int],
+  outside: Array[Array[Int]],
+) -> Array[Array[Int]] {
+  vs match {
+    [] -> outside
+    [v, ..rest] -> {
+      outside1 = less(Table.at(member_of, v), size_of(sizes, v), outside)
+      less_sizes(rest, member_of, sizes, outside1)
+    }
+  }
+}
+
+fn less(groups: List[Int], size: Int, outside: Array[Array[Int]]) -> Array[Array[Int]] {
+  groups match {
+    []          -> outside
+    [e, ..rest] -> less(rest, size, Table.set(outside, e, Table.at(outside, e) - size))
+  }
+}
+
+# Puts each of the unknowns `rest` into the group `v`, whose weight is `weight`. `left` is the
+# weight of all unknowns that are not eliminated yet.
+fn updated(
+  rest: List[Int],
+  v: Int,
+  weight: Int,
+  left: Int,
+  sizes: Array[Int],
+  delays: Array[Array[Int]],
+  outside: Array[Array[Int]],
+  least: Int,
+  buckets: Array[Array[List[Int]]],
+  degrees: Array[Array[Int]],
+  member_of: Array[Array[List[Int]]],
+) -> (Int, Array[Array[List[Int]]], Array[Array[Int]], Array[Array[List[Int]]]) {
+  rest match {
+    [] -> (least, buckets, degrees, member_of)
+    [u, ..rest1] -> {
+      # What the new group covers does not need to be listed any more.
+      around = not_covered(Table.at(member_of, u), outside, [])
+      size = size_of(sizes, u)
+      inside = weight - size
+      old = Table.at(degrees, u)
+      # Bounds from above. `seen` counts an unknown once for each group that it shares with `u`, so
+      # it can be more than all unknowns that are left.
+      seen = seen_in(around, outside, inside)
+      degree = Int.min(seen, Int.min(inside + old, left - size))
+      place = degree + Table.at(delays, u)
+      updated(
+        rest1,
+        v,
+        weight,
+        left,
+        sizes,
+        delays,
+        outside,
+        Int.min(least, place),
+        if degree == old { buckets } else { Table.push(buckets, place, u) },
+        Table.set(degrees, u, degree),
+        Table.set(member_of, u, [v, ..around]),
+      )
+    }
+  }
+}
+
+fn not_covered(groups: List[Int], outside: Array[Array[Int]], acc: List[Int]) -> List[Int] {
+  groups match {
+    [] -> acc.reverse()
+    [e, ..rest] -> {
+      not_covered(rest, outside, if Table.at(outside, e) > 0 { [e, ..acc] } else { acc })
+    }
+  }
+}
+
+fn seen_in(groups: List[Int], outside: Array[Array[Int]], acc: Int) -> Int {
+  groups match {
+    []          -> acc
+    [e, ..rest] -> seen_in(rest, outside, acc + Table.at(outside, e))
+  }
+}

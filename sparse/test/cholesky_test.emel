@@ -1,0 +1,119 @@
+import Cholesky
+import Linalg.Matrix
+import Linalg.Matrix.{Matrix}
+import Linalg.Vector
+import Linalg.Vector.{Vector}
+import Symmetric
+import Symmetric.{Symmetric}
+
+@test
+fn solves_a_chain_of_springs() {
+  a = Symmetric.from_triplets(
+    3,
+    [(0, 0, 2.0), (1, 1, 2.0), (2, 2, 1.0), (1, 0, -1.0), (2, 1, -1.0)],
+  )
+  x = solution(a, Vector.from_list([0.0, 0.0, 1.0]))
+  # The matrix makes a rounding error up to 16 times larger.
+  assert largest(x.sub(Vector.from_list([1.0, 2.0, 3.0]))) < 1.0e-14
+}
+
+fn solution(a: Symmetric, b: Vector[Float]) -> Vector[Float] {
+  Cholesky.factor(a) match {
+    Some(c) -> c.solve(b)
+    None    -> panic("the matrix of the test is not positive definite")
+  }
+}
+
+fn largest(v: Vector[Float]) -> Float {
+  v.to_list().fold(0.0, |acc, x| Float.max(acc, Float.abs(x)))
+}
+
+# The equations of the heat in a square plate of `n` by `n` points. All eigenvalues are over 1.
+fn plate(n: Int) -> Symmetric {
+  at = |i: Int, j: Int| n * i + j
+  points = List.range(0, n).flat_map(|i| List.range(0, n).map(|j| (i, j)))
+  Symmetric.from_triplets(
+    n * n,
+    points.flat_map(|(i, j)| {
+      down = if i + 1 < n { [(at(i + 1, j), at(i, j), -1.0)] } else { [] }
+      # From the other side of the diagonal, and in two parts.
+      right = if j + 1 < n {
+        [(at(i, j), at(i, j + 1), -0.75), (at(i, j + 1), at(i, j), -0.25)]
+      } else {
+        []
+      }
+      [(at(i, j), at(i, j), 5.0), ..down.append(right)]
+    }),
+  )
+}
+
+# With 9 and 144 rows the last tile is full, and with 1, 4, 25 and 49 it is not.
+@test
+fn agrees_with_the_right_side_for_all_sizes() {
+  [1, 2, 3, 5, 7, 8, 12].each(|n| {
+    a = plate(n)
+    x = Vector.tabulate(n * n, |i| Float.from_int(i * i % 17 - 8))
+    assert largest(solution(a, a.mul_vec(x)).sub(x)) < 1.0e-13
+  })
+}
+
+@test
+fn solves_for_several_right_sides() {
+  a = Symmetric.from_triplets(
+    5,
+    [(0, 0, 4.0), (4, 0, 1.0), (1, 1, 1.0), (2, 2, 1.0), (3, 3, 1.0), (4, 4, 3.0)],
+  )
+  c = Cholesky.factor(a) match {
+    Some(c) -> c
+    None    -> panic("the matrix of the test is not positive definite")
+  }
+  List.range(0, 5).each(|j| {
+    unit = Vector.tabulate(5, |i| if i == j { 1.0 } else { 0.0 })
+    assert largest(a.mul_vec(c.solve(unit)).sub(unit)) < 1.0e-15
+  })
+}
+
+@test
+fn refuses_what_is_not_positive_definite() {
+  factored = |entries: List[(Int, Int, Float)]| {
+    Cholesky.factor(Symmetric.from_triplets(4, entries)).is_some()
+  }
+  good = [(0, 0, 1.0), (1, 1, 1.0), (2, 2, 1.0)]
+  assert factored([(3, 3, 1.0), ..good])
+  # A row of zeros, a negative direction, two rows that are the same, and no number.
+  assert !factored(good)
+  assert !factored([(3, 3, -1.0), ..good])
+  assert !factored([(3, 3, 1.0), (3, 0, 1.0), ..good])
+  assert !factored([(3, 3, 0.0 / 0.0), ..good])
+}
+
+@test
+fn multiplies_as_the_dense_matrix_does() {
+  a = plate(4)
+  dense = a.to_triplets().fold(Matrix.zeros(16, 16), |m: Matrix[Float], (i, j, x)| {
+    Matrix.tabulate(16, 16, |k, l| {
+      hit = k == i && l == j || k == j && l == i
+      if hit { x } else { m.get(k, l).or(0.0) }
+    })
+  })
+  v = Vector.tabulate(16, |i| Float.from_int(i % 5 - 2))
+  assert a.mul_vec(v) == dense.mul_vec(v)
+}
+
+@test
+fn adds_up_what_is_at_the_same_place() {
+  a = Symmetric.from_triplets(2, [(0, 1, 1.0), (1, 1, 2.0), (1, 0, 3.0)])
+  assert a.to_triplets() == [(1, 0, 4.0), (1, 1, 2.0)]
+}
+
+@test
+fn solves_with_one_unknown_tied_to_all_others() {
+  n = 18000
+  diagonal = List.range(1, n).map(|i| (i, i, 2.0))
+  a = Symmetric.from_triplets(
+    n,
+    [(0, 0, Float.from_int(n)), ..diagonal.append(List.range(1, n).map(|i| (i, 0, 1.0)))],
+  )
+  ones = Vector.from_list(List.range(0, n).map(|_| 1.0))
+  assert largest(solution(a, a.mul_vec(ones)).sub(ones)) < 1.0e-9
+}

@@ -1,0 +1,604 @@
+# A sparse system that grows, and its solution after each step.
+#
+# ```emela
+# import Sparse.Growing
+#
+# system = Growing.empty()
+# # Two unknowns of one tile each, and what is known of them so far.
+# system1 = Growing.with_elements(Growing.with_unknowns(system, [1, 1]), [([0], a), ([0, 1], b)])
+# solved = Growing.solve(system1, 0.0)
+# Growing.value(solved, 1)
+# ```
+#
+# A new element changes the elimination only from its unknowns on. So the fronts are kept as a tree
+# with the last one at the root, and `solve` takes away the fronts of the unknowns that were touched
+# and all fronts above them. Their unknowns are eliminated again, in an order of their own. The
+# subtrees that hung below stay as they are, and what they left for their parents is added again.
+# This is the Bayes tree of iSAM2 (Kaess et al. 2012), as a factorization of a matrix.
+#
+# Unknowns, elements and tiles have numbers that never change, in the order in which they came.
+
+import Element.{Element}
+import Elimination
+import Elimination.{Eliminated, Reduced, Remainder, Stopped}
+import Linalg.Mat3
+import Linalg.Mat3.{Mat3}
+import Linalg.Vec3.{Vec3}
+import Std.Array
+import Std.Array.{Array}
+import Structure
+import Structure.{Front, Inside, Outside}
+import Table
+import Tile
+import Tile.{ORIGIN, Tiles, ZERO}
+
+## A system `H * x = -g` and its solution. Each function leaves the system that it was given as it
+## was.
+pub opaque type Growing(
+  count: Int,
+  tiles: Int,
+  unknowns: Array[Array[Unknown]],
+  # For each unknown, the numbers of its elements.
+  touching: Array[Array[List[Int]]],
+  element_count: Int,
+  elements: Array[Array[Option[Held]]],
+  # For each tile, its unknown, its value, and the front that eliminates it. A front has the number
+  # of its last pivot.
+  owners: Array[Array[Int]],
+  values: Array[Array[Vec3[Float]]],
+  homes: Array[Array[Int]],
+  fronts: Array[Array[Option[Node]]],
+  parents: Array[Array[Int]],
+  # What came since the system was solved: the unknowns of new elements, those of replaced ones,
+  # and the first of the new unknowns.
+  touched: List[Int],
+  around: List[Int],
+  fresh: Int,
+  # The tiles whose values the last solution changed, and its limit.
+  moved: List[Int],
+  limit: Float,
+)
+
+type Unknown(tile: Int, size: Int)
+
+type Held(members: List[Int], element: Element)
+
+# A front of the tree. `pivots` and `below` are tiles, in the order that they had when the front was
+# eliminated.
+type Node(
+  pivots: List[Int],
+  below: List[Int],
+  children: List[Int],
+  rows: Eliminated,
+  remainder: Remainder,
+)
+
+## The elements do not determine this unknown.
+pub error Loose(unknown: Int) derive Eq, Show
+
+# No tile or front has this number.
+const NONE = -1
+
+## A system without unknowns.
+pub fn empty() -> Growing {
+  Growing(
+    count: 0,
+    tiles: 0,
+    unknowns: Table.empty(),
+    touching: Table.empty(),
+    element_count: 0,
+    elements: Table.empty(),
+    owners: Table.empty(),
+    values: Table.empty(),
+    homes: Table.empty(),
+    fronts: Table.empty(),
+    parents: Table.empty(),
+    touched: [],
+    around: [],
+    fresh: 0,
+    moved: [],
+    limit: 0.0,
+  )
+}
+
+## The number of unknowns.
+pub fn size(s: Growing) -> Int {
+  s.count
+}
+
+## Adds unknowns of `sizes` tiles, whose values are 0. Each needs an element before the system is
+## solved again. A defect if a size is less than 1.
+pub fn with_unknowns(s: Growing, sizes: List[Int]) -> Growing {
+  if sizes.any(|size| size < 1) {
+    panic("Growing.with_unknowns was given the sizes #{sizes}")
+  }
+  if sizes.is_empty() {
+    s
+  } else {
+    count = s.count + sizes.length()
+    (added, tiles) = placed(sizes, s.tiles, [])
+    owners = added.enumerate().flat_map(|(i, u)| tiles_of(u).map(|_| s.count + i))
+    Growing(
+      count:,
+      tiles:,
+      unknowns: written(Table.grown(s.unknowns, count, Unknown(tile: 0, size: 0)), s.count, added),
+      touching: Table.grown(s.touching, count, []),
+      owners: written(Table.grown(s.owners, tiles, NONE), s.tiles, owners),
+      values: Table.grown(s.values, tiles, ORIGIN),
+      homes: Table.grown(s.homes, tiles, NONE),
+      fronts: Table.grown(s.fronts, tiles, None),
+      parents: Table.grown(s.parents, tiles, NONE),
+      ..s,
+    )
+  }
+}
+
+fn placed(sizes: List[Int], next: Int, done: List[Unknown]) -> (List[Unknown], Int) {
+  sizes match {
+    []             -> (done.reverse(), next)
+    [size, ..rest] -> placed(rest, next + size, [Unknown(tile: next, size:), ..done])
+  }
+}
+
+# Puts `values` at `first` and the positions after it.
+fn written[A](t: Array[Array[A]], first: Int, values: List[A]) -> Array[Array[A]] {
+  values match {
+    []          -> t
+    [x, ..rest] -> written(Table.set(t, first, x), first + 1, rest)
+  }
+}
+
+## Adds elements, each with the unknowns that it touches. No unknown may be listed twice in one. A
+## defect if there is no such unknown.
+pub fn with_elements(s: Growing, added: List[(List[Int], Element)]) -> Growing {
+  if added.any(|(members, _)| members.any(|u| u < 0 || u >= s.count)) {
+    panic("Growing.with_elements was given an unknown that is not among the #{s.count}")
+  }
+  if added.is_empty() {
+    s
+  } else {
+    count = s.element_count + added.length()
+    touching = added.enumerate().fold(
+      s.touching,
+      |t, (i, (members, _))| members.fold(t, |t1, u| Table.push(t1, u, s.element_count + i)),
+    )
+    held = added.map(|(members, element)| Some(Held(members:, element:)))
+    Growing(
+      touching:,
+      elements: written(Table.grown(s.elements, count, None), s.element_count, held),
+      element_count: count,
+      touched: s.touched.append(added.flat_map(|(members, _)| members)),
+      ..s,
+    )
+  }
+}
+
+## Puts other numbers into elements, each named by its number.
+pub fn with_replaced(s: Growing, replaced: List[(Int, Element)]) -> Growing {
+  if replaced.is_empty() {
+    s
+  } else {
+    Growing(
+      elements: replaced.fold(
+        s.elements,
+        |t, (i, element)| Table.set(t, i, Some(Held(members: held(t, i).members, element:))),
+      ),
+      around: s.around.append(replaced.flat_map(|(i, _)| held(s.elements, i).members)),
+      ..s,
+    )
+  }
+}
+
+## Sets the values of `unknowns` to 0, until the system is solved again. This is for when the place
+## that they are measured from has moved, and their elements are replaced with it.
+pub fn cleared(s: Growing, unknowns: List[Int]) -> Growing {
+  tiles = unknowns.flat_map(|u| tiles_of(Table.at(s.unknowns, u)))
+  # A front was solved with a value that is cleared now only if an element ties the unknown to it or
+  # to a front below. So all of these fronts are eliminated again.
+  around = elements_at(s, unknowns).flat_map(|i| held(s.elements, i).members)
+  Growing(
+    values: tiles.fold(s.values, |t, i| Table.set(t, i, ORIGIN)),
+    around: s.around.append(around),
+    ..s,
+  )
+}
+
+## The numbers of the elements that touch one of `unknowns`.
+pub fn elements_at(s: Growing, unknowns: List[Int]) -> List[Int] {
+  distinct(unknowns.flat_map(|u| Table.at(s.touching, u)), s.element_count)
+}
+
+## The value of an unknown in the last solution, one element for each of its tiles.
+pub fn value(s: Growing, unknown: Int) -> List[Vec3[Float]] {
+  tiles_of(Table.at(s.unknowns, unknown)).map(|t| Table.at(s.values, t))
+}
+
+## The unknowns that the last solution changed, and that hold a number whose size is over `limit`
+## now.
+pub fn moved_over(s: Growing, limit: Float) -> List[Int] {
+  far = s.moved.filter(|t| largest(Table.at(s.values, t)) > limit)
+  distinct(far.map(|t| Table.at(s.owners, t)), s.count)
+}
+
+fn tiles_of(u: Unknown) -> List[Int] {
+  List.range(u.tile, u.tile + u.size)
+}
+
+fn held(elements: Array[Array[Option[Held]]], index: Int) -> Held {
+  Table.at(elements, index) match {
+    Some(h) -> h
+    None    -> panic("Growing: there is no element #{index}")
+  }
+}
+
+# `numbers`, which are less than `count`, without those that came before.
+fn distinct(numbers: List[Int], count: Int) -> List[Int] {
+  (kept, _) = numbers.fold(([], Table.repeat(False, count)), |(acc, seen), n| {
+    if Table.at(seen, n) { (acc, seen) } else { ([n, ..acc], Table.set(seen, n, True)) }
+  })
+  kept.reverse()
+}
+
+# The elimination.
+
+## Solves the system, as far as something changed. In the part that is not eliminated again, a value
+## is kept, and what depends on it alone is not looked at, where no number would change by more than
+## `limit`. With 0, the solution is that of the whole system. A smaller limit than the last one looks
+## at all values once.
+##
+## `Loose` if the elements do not determine an unknown. Rounding can hide this, mostly in a large
+## system: some values are then very large instead.
+##
+## The unknowns of the new elements are eliminated last, since the next elements often touch them
+## again, and the fewer fronts are above them, the fewer are taken away.
+pub fn solve(s: Growing, limit: Float) -> Growing fails Loose {
+  dirty = distinct(s.touched.append(s.around).append(List.range(s.fresh, s.count)), s.count)
+  last = distinct(s.touched, s.count)
+  unknowns = dirty.map(|u| Table.at(s.unknowns, u))
+  (removed, fronts) = lifted(unknowns.map(|u| Table.at(s.homes, u.tile)), s.parents, s.fronts, [])
+  # A front that was taken away has no unknown outside of it above, so what is left of the children
+  # are whole subtrees.
+  orphans = removed.flat_map(|n| n.children).filter(|id| Table.at(fronts, id).is_some())
+  homeless = dirty.filter(|u| Table.at(s.homes, Table.at(s.unknowns, u).tile) == NONE)
+  top = removed.flat_map(|n| owners_of(s, n.pivots)).append(homeless)
+  locals = top.enumerate().fold(Table.repeat(NONE, s.count), |t, (i, u)| Table.set(t, u, i))
+  parts = elements_at(s, top).map(|i| held(s.elements, i))
+  members = parts.map(
+    |h| h.members.map(|u| {
+      local = Table.at(locals, u)
+      if local == NONE { Outside(Table.at(s.unknowns, u).size) } else { Inside(local) }
+    }),
+  )
+  hung = orphans.map(|id| (id, node(fronts, id)))
+  ties = hung.map(|(_, n)| owners_of(s, n.below).map(|u| Table.at(locals, u)))
+  own = top.map(|u| Table.at(s.unknowns, u))
+  structure = Structure.analyze_part(
+    own.map(|u| u.size),
+    members,
+    ties,
+    last.map(|u| Table.at(locals, u)),
+  )
+  # The tile at each place of the new order, and the place of each tile.
+  pairs = structure.places.zip(own.flat_map(tiles_of))
+  tiles = pairs.fold(Table.repeat(NONE, pairs.length()), |t, (p, tile)| Table.set(t, p, tile))
+  places = pairs.fold(Table.repeat(NONE, s.tiles), |t, (p, tile)| Table.set(t, tile, p))
+  waiting = hung.fold(Table.repeat([], pairs.length()), |t, (id, n)| {
+    below = n.below.map(|tile| Table.at(places, tile))
+    remainder = Elimination.rearranged(n.remainder, below)
+    Table.push(t, below.fold(pairs.length(), |a, b| Int.min(a, b)), Hung(id:, remainder:))
+  })
+  tree = built(
+    structure.fronts,
+    Array.from_list(parts.map(|h| h.element)),
+    tiles,
+    waiting,
+    fronts,
+    s.homes,
+    s.parents,
+    [],
+  ) match {
+    Built(t)   -> t
+    Open(tile) -> fail Loose(unknown: Table.at(s.owners, tile))
+  }
+  (values, moved) = if limit < s.limit {
+    # What the larger limit left as it was is not known, so all values are found again.
+    roots = List.range(0, s.tiles).filter(
+      |t| Table.at(tree.homes, t) == t && Table.at(tree.parents, t) == NONE,
+    )
+    all_carried(roots, tree.fronts, limit, s.values, Table.repeat(False, s.tiles), [])
+  } else {
+    substituted(tree.fresh, tree.fronts, s.values, s.tiles, limit)
+  }
+  Growing(
+    values:,
+    moved:,
+    limit:,
+    homes: tree.homes,
+    fronts: tree.fronts,
+    parents: tree.parents,
+    touched: [],
+    around: [],
+    fresh: s.count,
+    ..s,
+  )
+}
+
+fn node(fronts: Array[Array[Option[Node]]], id: Int) -> Node {
+  Table.at(fronts, id) match {
+    Some(n) -> n
+    None    -> panic("Growing: there is no front #{id}")
+  }
+}
+
+# The unknowns whose first tile is one of `tiles`.
+fn owners_of(s: Growing, tiles: List[Int]) -> List[Int] {
+  tiles.filter_map(|t| {
+    u = Table.at(s.owners, t)
+    if Table.at(s.unknowns, u).tile == t { Some(u) } else { None }
+  })
+}
+
+# Takes away the fronts `ids` and all above them.
+fn lifted(
+  ids: List[Int],
+  parents: Array[Array[Int]],
+  fronts: Array[Array[Option[Node]]],
+  removed: List[Node],
+) -> (List[Node], Array[Array[Option[Node]]]) {
+  ids match {
+    [] -> (removed, fronts)
+    [id, ..rest] -> if id == NONE {
+      lifted(rest, parents, fronts, removed)
+    } else {
+      Table.at(fronts, id) match {
+        # All above it are away too.
+        None -> lifted(rest, parents, fronts, removed)
+        Some(n) -> lifted(
+          [Table.at(parents, id), ..rest],
+          parents,
+          Table.set(fronts, id, None),
+          [n, ..removed],
+        )
+      }
+    }
+  }
+}
+
+# A front that is to be added into the front that eliminates its first row.
+type Hung(id: Int, remainder: Remainder)
+
+# The new fronts are listed in `fresh` with the parents before the children.
+type Tree(
+  fronts: Array[Array[Option[Node]]],
+  homes: Array[Array[Int]],
+  parents: Array[Array[Int]],
+  fresh: List[Int],
+)
+
+enum Building {
+  Built(Tree)
+  # This tile has no value.
+  Open(Int)
+}
+
+# `waiting` lists the children of the fronts to come, at the place of their first row.
+fn built(
+  shapes: List[Front],
+  parts: Array[Element],
+  tiles: Array[Array[Int]],
+  waiting: Array[Array[List[Hung]]],
+  fronts: Array[Array[Option[Node]]],
+  homes: Array[Array[Int]],
+  parents: Array[Array[Int]],
+  fresh: List[Int],
+) -> Building {
+  shapes match {
+    [] -> Built(Tree(fronts:, homes:, parents:, fresh:))
+    [shape, ..rest] -> {
+      size = shape.pivots.length()
+      own = shape.rows.take(size)
+      others = shape.rows.drop(size)
+      children = own.flat_map(|p| Table.at(waiting, p))
+      filled = Elimination.fill_front(shape, parts)
+      Elimination.eliminate_front(shape, filled, children.map(|c| c.remainder)) match {
+        Stopped(place) -> Open(Table.at(tiles, place))
+        Reduced(rows, remainder) -> {
+          pivots = own.map(|p| Table.at(tiles, p))
+          id = pivots.fold(NONE, |_, t| t)
+          new = Node(
+            pivots:,
+            below: others.map(|p| Table.at(tiles, p)),
+            children: children.map(|c| c.id),
+            rows:,
+            remainder:,
+          )
+          waiting1 = others match {
+            [first, ..] -> Table.push(waiting, first, Hung(id:, remainder:))
+            []          -> waiting
+          }
+          built(
+            rest,
+            parts,
+            tiles,
+            waiting1,
+            Table.set(fronts, id, Some(new)),
+            pivots.fold(homes, |t, tile| Table.set(t, tile, id)),
+            children.fold(Table.set(parents, id, NONE), |t, c| Table.set(t, c.id, id)),
+            [id, ..fresh],
+          )
+        }
+      }
+    }
+  }
+}
+
+# The values.
+
+# Finds the values in the fronts `fresh`, and in those that hang below and depend on something that
+# changed. Also gives the tiles that changed. There are `count` tiles in all.
+fn substituted(
+  fresh: List[Int],
+  fronts: Array[Array[Option[Node]]],
+  values: Array[Array[Vec3[Float]]],
+  count: Int,
+  limit: Float,
+) -> (Array[Array[Vec3[Float]]], List[Int]) {
+  (values1, moved, tiles) = fresh.fold(
+    (values, Table.repeat(False, count), []),
+    |(values2, moved, tiles), id| {
+      n = node(fronts, id)
+      stepped(n, solved(n, values2), 0.0, values2, moved, tiles)
+    },
+  )
+  # A child that is new itself is done already.
+  is_fresh = fresh.fold(Table.repeat(False, count), |t, id| Table.set(t, id, True))
+  hung = fresh.flat_map(|id| node(fronts, id).children).filter(|id| !Table.at(is_fresh, id))
+  carried(hung, fronts, limit, values1, moved, tiles)
+}
+
+fn solved(n: Node, values: Array[Array[Vec3[Float]]]) -> List[Vec3[Float]] {
+  Elimination.substitute_front(n.rows, n.below.map(|t| Table.at(values, t)))
+}
+
+fn carried(
+  pending: List[Int],
+  fronts: Array[Array[Option[Node]]],
+  limit: Float,
+  values: Array[Array[Vec3[Float]]],
+  moved: Array[Array[Bool]],
+  tiles: List[Int],
+) -> (Array[Array[Vec3[Float]]], List[Int]) {
+  pending match {
+    [] -> (values, tiles)
+    [id, ..rest] -> {
+      n = node(fronts, id)
+      if n.below.any(|t| Table.at(moved, t)) {
+        (values1, moved1, tiles1) = stepped(n, solved(n, values), limit, values, moved, tiles)
+        carried(n.children.append(rest), fronts, limit, values1, moved1, tiles1)
+      } else {
+        carried(rest, fronts, limit, values, moved, tiles)
+      }
+    }
+  }
+}
+
+# As `carried`, but looks at every front.
+fn all_carried(
+  pending: List[Int],
+  fronts: Array[Array[Option[Node]]],
+  limit: Float,
+  values: Array[Array[Vec3[Float]]],
+  moved: Array[Array[Bool]],
+  tiles: List[Int],
+) -> (Array[Array[Vec3[Float]]], List[Int]) {
+  pending match {
+    [] -> (values, tiles)
+    [id, ..rest] -> {
+      n = node(fronts, id)
+      (values1, moved1, tiles1) = stepped(n, solved(n, values), limit, values, moved, tiles)
+      all_carried(n.children.append(rest), fronts, limit, values1, moved1, tiles1)
+    }
+  }
+}
+
+# Writes the values of the pivots, unless all of them are within `limit` of what they were. What is
+# not carried on to the children is not written either, or small steps would add up unseen.
+fn stepped(
+  n: Node,
+  found: List[Vec3[Float]],
+  limit: Float,
+  values: Array[Array[Vec3[Float]]],
+  moved: Array[Array[Bool]],
+  tiles: List[Int],
+) -> (Array[Array[Vec3[Float]]], Array[Array[Bool]], List[Int]) {
+  if are_within(limit, n.pivots, found, values) {
+    (values, moved, tiles)
+  } else {
+    (
+      written_at(n.pivots, found, values),
+      n.pivots.fold(moved, |t, tile| Table.set(t, tile, True)),
+      n.pivots.append(tiles),
+    )
+  }
+}
+
+fn are_within(
+  limit: Float,
+  tiles: List[Int],
+  found: List[Vec3[Float]],
+  values: Array[Array[Vec3[Float]]],
+) -> Bool {
+  tiles match {
+    [] -> True
+    [t, ..rest] -> found match {
+      [x, ..found1] -> {
+        largest(x.sub(Table.at(values, t))) <= limit && are_within(limit, rest, found1, values)
+      }
+      [] -> True
+    }
+  }
+}
+
+fn written_at(
+  tiles: List[Int],
+  found: List[Vec3[Float]],
+  values: Array[Array[Vec3[Float]]],
+) -> Array[Array[Vec3[Float]]] {
+  tiles match {
+    [] -> values
+    [t, ..rest] -> found match {
+      [x, ..found1] -> written_at(rest, found1, Table.set(values, t, x))
+      []            -> values
+    }
+  }
+}
+
+fn largest(v: Vec3[Float]) -> Float {
+  Float.max(Float.abs(v.x), Float.max(Float.abs(v.y), Float.abs(v.z)))
+}
+
+# Parts of the inverse.
+
+## The blocks of `inverse(H)` between the tiles of `unknowns`, listed one after the other: a row for
+## each of these tiles, and in it a block for each of them. This looks only at the fronts from those
+## of the unknowns up to the root.
+pub fn inverse_blocks(s: Growing, unknowns: List[Int]) -> List[List[Mat3[Float]]] {
+  columns = unknowns.flat_map(|u| tiles_of(Table.at(s.unknowns, u))).map(|t| column(s, t))
+  columns.map(|a| columns.map(|b| product(a, b, ZERO)))
+}
+
+# The part of a column of `inverse(L)` in one front, as its transposed tiles from the last pivot to
+# the first.
+type Piece(front: Int, tiles: Tiles)
+
+# The column of a tile. It is 0 outside of the fronts from that of the tile up to the root, which
+# comes first in the result.
+fn column(s: Growing, tile: Int) -> List[Piece] {
+  id = Table.at(s.homes, tile)
+  if id == NONE {
+    panic("Growing.inverse_blocks: the system is not solved yet")
+  }
+  climbed(s, id, [(tile, Mat3.identity())], [])
+}
+
+# `right` lists the tiles that are not 0 of what is left of the right side.
+fn climbed(s: Growing, id: Int, right: List[(Int, Mat3[Float])], done: List[Piece]) -> List[Piece] {
+  if id == NONE {
+    done
+  } else {
+    n = node(s.fronts, id)
+    at = |t: Int| right.find(|(tile, _)| tile == t).map(|(_, m)| m).or(ZERO)
+    (own, below) = Elimination.descend_front(n.rows, n.pivots.map(at), n.below.map(at))
+    climbed(s, Table.at(s.parents, id), n.below.zip(below), [Piece(front: id, tiles: own), ..done])
+  }
+}
+
+# The fronts that two columns share are the first ones.
+fn product(a: List[Piece], b: List[Piece], acc: Mat3[Float]) -> Mat3[Float] {
+  (a, b) match {
+    ([x, ..a1], [y, ..b1]) where x.front == y.front -> {
+      product(a1, b1, acc.sub(Tile.subtract_products(ZERO, x.tiles, y.tiles)))
+    }
+    _ -> acc
+  }
+}
