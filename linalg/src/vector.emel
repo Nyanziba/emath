@@ -1,0 +1,119 @@
+# Vectors whose size is chosen at run time.
+#
+# ```emela
+# import Linalg.Vector.{Vector}
+#
+# v = Vector.from_list([3.0, 4.0])
+# v.norm() # 5.0
+# ```
+#
+# Two vectors of different sizes in one operation are a mistake of the caller, so they are a defect.
+
+import Math.Numeric.{Num, Real}
+import Std.Array.{Array}
+
+## A vector of any size.
+pub opaque type Vector[T](values: Array[T])
+  derive Eq, Show
+
+pub fn from_list[T](values: List[T]) -> Vector[T] {
+  Vector(Array.from_list(values))
+}
+
+pub fn to_list[T](v: Vector[T]) -> List[T] {
+  Array.to_list(v.values)
+}
+
+## The vector of `size` elements whose element `i` is `f(i)`. A defect if `size` is negative.
+pub fn tabulate[T](size: Int, f: fn(Int) -> T) -> Vector[T] {
+  check_size("tabulate", size)
+  from_list(down_to_zero(size - 1, f, []))
+}
+
+fn down_to_zero[T](i: Int, f: fn(Int) -> T, acc: List[T]) -> List[T] {
+  if i < 0 { acc } else { down_to_zero(i - 1, f, [f(i), ..acc]) }
+}
+
+## The vector of `size` zeros. A defect if `size` is negative.
+pub fn zeros[T: Num](size: Int) -> Vector[T] {
+  check_size("zeros", size)
+  Vector(Array.repeat(Num.zero(), size))
+}
+
+fn check_size(name: String, size: Int) -> () {
+  if size < 0 {
+    panic("Vector.#{name} was given the size #{size}")
+  }
+}
+
+pub fn size[T](v: Vector[T]) -> Int {
+  Array.size(v.values)
+}
+
+## The element at `index` (0-based). `None` if out of range.
+pub fn get[T](v: Vector[T], index: Int) -> Option[T] {
+  Array.get(v.values, index)
+}
+
+## `a + b`.
+pub fn add[T: Num](a: Vector[T], b: Vector[T]) -> Vector[T] {
+  zip_with(a, b, "Vector.add", |x, y| x.add(y))
+}
+
+## `a - b`.
+pub fn sub[T: Num](a: Vector[T], b: Vector[T]) -> Vector[T] {
+  zip_with(a, b, "Vector.sub", |x, y| x.sub(y))
+}
+
+fn zip_with[T](a: Vector[T], b: Vector[T], name: String, f: fn(T, T) -> T) -> Vector[T] {
+  same_size(a, b, name)
+  from_list(zip_from(to_list(a), to_list(b), f, []).reverse())
+}
+
+fn zip_from[T](xs: List[T], ys: List[T], f: fn(T, T) -> T, acc: List[T]) -> List[T] {
+  (xs, ys) match {
+    ([x, ..xs1], [y, ..ys1]) -> zip_from(xs1, ys1, f, [f(x, y), ..acc])
+    _                        -> acc
+  }
+}
+
+fn same_size[T](a: Vector[T], b: Vector[T], name: String) -> () {
+  if size(a) == size(b) {
+    ()
+  } else {
+    panic("#{name} was given vectors of the sizes #{size(a)} and #{size(b)}")
+  }
+}
+
+## `-v`.
+pub fn neg[T: Real](v: Vector[T]) -> Vector[T] {
+  Vector(Array.map(v.values, |x| x.neg()))
+}
+
+## Each element times `k`.
+pub fn scale[T: Num](v: Vector[T], k: T) -> Vector[T] {
+  Vector(Array.map(v.values, |x| x.mul(k)))
+}
+
+## The inner product, added from the first element.
+pub fn dot[T: Num](a: Vector[T], b: Vector[T]) -> T {
+  same_size(a, b, "Vector.dot")
+  dot_from(a.values, b.values, 0, Num.zero())
+}
+
+fn dot_from[T: Num](a: Array[T], b: Array[T], i: Int, acc: T) -> T {
+  (Array.get(a, i), Array.get(b, i)) match {
+    (Some(x), Some(y)) -> dot_from(a, b, i + 1, acc.add(x.mul(y)))
+    _                  -> acc
+  }
+}
+
+## The square of the length.
+pub fn norm_squared[T: Num](v: Vector[T]) -> T {
+  dot(v, v)
+}
+
+## The length. Infinity when the square of an element overflows.
+pub fn norm[T: Real](v: Vector[T]) -> T {
+  Real.sqrt(norm_squared(v))
+}

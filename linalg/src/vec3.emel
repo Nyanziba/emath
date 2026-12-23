@@ -1,0 +1,81 @@
+# Vectors of 3 components.
+#
+# ```emela
+# import Linalg.Vec3.{Vec3}
+#
+# v = Vec3(x: 1.0, y: 2.0, z: 2.0)
+# v.norm() # 3.0
+# ```
+
+import Math.Numeric.{Num, Real}
+import Scaling
+
+## A vector with the components `x`, `y` and `z`.
+pub type Vec3[T](x: T, y: T, z: T)
+  derive Eq, Show
+
+## The vector whose components are all 0.
+pub fn zero[T: Num]() -> Vec3[T] {
+  Vec3(x: Num.zero(), y: Num.zero(), z: Num.zero())
+}
+
+## `a + b`.
+pub fn add[T: Num](a: Vec3[T], b: Vec3[T]) -> Vec3[T] {
+  Vec3(x: a.x.add(b.x), y: a.y.add(b.y), z: a.z.add(b.z))
+}
+
+## `a - b`.
+pub fn sub[T: Num](a: Vec3[T], b: Vec3[T]) -> Vec3[T] {
+  Vec3(x: a.x.sub(b.x), y: a.y.sub(b.y), z: a.z.sub(b.z))
+}
+
+## `-v`.
+pub fn neg[T: Real](v: Vec3[T]) -> Vec3[T] {
+  Vec3(x: v.x.neg(), y: v.y.neg(), z: v.z.neg())
+}
+
+## Each component times `k`.
+pub fn scale[T: Num](v: Vec3[T], k: T) -> Vec3[T] {
+  Vec3(x: v.x.mul(k), y: v.y.mul(k), z: v.z.mul(k))
+}
+
+## The inner product.
+pub fn dot[T: Num](a: Vec3[T], b: Vec3[T]) -> T {
+  a.x.mul(b.x).add(a.y.mul(b.y)).add(a.z.mul(b.z))
+}
+
+## The cross product.
+pub fn cross[T: Num](a: Vec3[T], b: Vec3[T]) -> Vec3[T] {
+  Vec3(
+    x: a.y.mul(b.z).sub(a.z.mul(b.y)),
+    y: a.z.mul(b.x).sub(a.x.mul(b.z)),
+    z: a.x.mul(b.y).sub(a.y.mul(b.x)),
+  )
+}
+
+## The square of the length.
+pub fn norm_squared[T: Num](v: Vec3[T]) -> T {
+  dot(v, v)
+}
+
+## The length. Infinity when the square of a component overflows.
+pub fn norm[T: Real](v: Vec3[T]) -> T {
+  Real.sqrt(norm_squared(v))
+}
+
+## The vector of length 1 in the direction of `v`. `None` if `v` is 0 or holds a value that is not
+## finite.
+pub fn normalized[T: Real](v: Vec3[T]) -> Option[Vec3[T]] {
+  if Scaling.in_range(norm_squared(v)) {
+    Some(over_norm(v))
+  } else {
+    largest = Scaling.largest([v.x, v.y, v.z])
+    scaled = Vec3(x: v.x.div(largest), y: v.y.div(largest), z: v.z.div(largest))
+    if Scaling.in_range(norm_squared(scaled)) { Some(over_norm(scaled)) } else { None }
+  }
+}
+
+fn over_norm[T: Real](v: Vec3[T]) -> Vec3[T] {
+  length = norm(v)
+  Vec3(x: v.x.div(length), y: v.y.div(length), z: v.z.div(length))
+}

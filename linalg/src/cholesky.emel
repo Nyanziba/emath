@@ -1,0 +1,130 @@
+# The Cholesky factorization of a symmetric positive definite matrix, `A = L * transpose(L)`.
+#
+# ```emela
+# import Linalg.Cholesky
+#
+# fn solve(a: Matrix[Float], b: Vector[Float]) -> Option[Vector[Float]] {
+#   Cholesky.factor(a).map(|c| c.solve(b))
+# }
+# ```
+#
+# `L` is built as lists rather than written into an array: a write copies the whole array on the JS
+# target. Each row is held from the diagonal to the first column, the order in which both the
+# factorization and the two substitutions read it.
+
+import Math.Numeric.{Num, Real}
+import Matrix.{Matrix}
+import Vector.{Vector}
+import Matrix
+import Vector
+
+## The factor `L` of a matrix.
+pub opaque type Cholesky[T](size: Int, rows: List[List[T]])
+  derive Eq, Show
+
+## Factors `a`. Reads only the diagonal and the elements below it. `None` if `a` is not positive
+## definite as far as the rounding can tell, or holds a value that is not a number. A defect if `a`
+## is not square.
+pub fn factor[T: Real](a: Matrix[T]) -> Option[Cholesky[T]] {
+  (rows, columns) = a.size()
+  if rows != columns {
+    panic("Cholesky.factor was given a matrix of #{rows} by #{columns}")
+  }
+  factor_rows(a.to_rows(), []).map(|rows| Cholesky(size: columns, rows:))
+}
+
+# `done` holds the rows of `L` so far, the last one first.
+fn factor_rows[T: Real](rest: List[List[T]], done: List[List[T]]) -> Option[List[List[T]]] {
+  rest match {
+    [] -> Some(done.reverse())
+    [row, ..more] -> factor_row(row, done.reverse(), []) match {
+      Some(l) -> factor_rows(more, [l, ..done])
+      None    -> None
+    }
+  }
+}
+
+# Row `i` of `L` from row `i` of the matrix. `above` holds the rows of `L` from `j` to `i - 1`, and
+# `left` the elements of the row found so far, from column `j - 1` to the first.
+fn factor_row[T: Real](row: List[T], above: List[List[T]], left: List[T]) -> Option[List[T]] {
+  (row, above) match {
+    ([x, ..row1], [[pivot, ..l], ..above1]) -> {
+      factor_row(row1, above1, [subtract_products(x, left, l).div(pivot), ..left])
+    }
+    ([x, ..], _) -> {
+      d = subtract_products(x, left, left)
+      zero: T = Num.zero()
+      if zero.less_than(d) { Some([Real.sqrt(d), ..left]) } else { None }
+    }
+    _ -> None
+  }
+}
+
+# `x` minus the products of the elements of `a` and `b` at the same position.
+fn subtract_products[T: Num](x: T, a: List[T], b: List[T]) -> T {
+  (a, b) match {
+    ([p, ..a1], [q, ..b1]) -> subtract_products(x.sub(p.mul(q)), a1, b1)
+    _                      -> x
+  }
+}
+
+## `L`, with 0 above the diagonal.
+pub fn lower[T: Num](c: Cholesky[T]) -> Matrix[T] {
+  Matrix.from_rows(c.rows.map(|row| prepend_zeros(c.size - List.length(row), row).reverse()))
+}
+
+fn prepend_zeros[T: Num](count: Int, row: List[T]) -> List[T] {
+  if count <= 0 { row } else { prepend_zeros(count - 1, [Num.zero(), ..row]) }
+}
+
+## The solution `x` of `A * x = b`. A defect if `b` does not have the size of `A`.
+pub fn solve[T: Real](c: Cholesky[T], b: Vector[T]) -> Vector[T] {
+  if b.size() != c.size {
+    panic("Cholesky.solve was given #{c.size} by #{c.size} and a vector of #{b.size()}")
+  }
+  y = forward(c.rows, b.to_list(), [])
+  Vector.from_list(backward(c.rows.reverse(), y, []))
+}
+
+# `L * y = b`. `y` is returned from the last element to the first.
+fn forward[T: Real](rows: List[List[T]], b: List[T], y: List[T]) -> List[T] {
+  (rows, b) match {
+    ([[pivot, ..l], ..rows1], [x, ..b1]) -> {
+      forward(rows1, b1, [subtract_products(x, y, l).div(pivot), ..y])
+    }
+    _ -> y
+  }
+}
+
+# `transpose(L) * x = y`. Both `rows` and `y` go from the last to the first. Once an element of `x`
+# is known, its products are taken from the rest of `y`.
+fn backward[T: Real](rows: List[List[T]], y: List[T], x: List[T]) -> List[T] {
+  (rows, y) match {
+    ([[pivot, ..l], ..rows1], [z, ..y1]) -> {
+      found = z.div(pivot)
+      backward(rows1, take_multiple(y1, l, found, []), [found, ..x])
+    }
+    _ -> x
+  }
+}
+
+# `y - k * l`.
+fn take_multiple[T: Num](y: List[T], l: List[T], k: T, acc: List[T]) -> List[T] {
+  (y, l) match {
+    ([p, ..y1], [q, ..l1]) -> take_multiple(y1, l1, k, [p.sub(q.mul(k)), ..acc])
+    _                      -> acc.reverse()
+  }
+}
+
+## The determinant of `A`.
+pub fn determinant[T: Num](c: Cholesky[T]) -> T {
+  root = product_of_pivots(c.rows, Num.one())
+  root.mul(root)
+}
+
+fn product_of_pivots[T: Num](rows: List[List[T]], acc: T) -> T {
+  rows match {
+    [[pivot, ..], ..more] -> product_of_pivots(more, acc.mul(pivot))
+    _                     -> acc
+  }
+}

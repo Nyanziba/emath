@@ -1,0 +1,177 @@
+# The QR factorization of a matrix with Householder reflections, for least squares.
+#
+# ```emela
+# import Linalg.Qr
+#
+# fn fit(a: Matrix[Float], b: Vector[Float]) -> Option[Vector[Float]] {
+#   Qr.factor(a).solve(b)
+# }
+# ```
+#
+# The columns are held as lists, and each reflection drops the first row, so no array is written.
+
+import Math.Numeric.{Num, Real}
+import Matrix.{Matrix}
+import Vector.{Vector}
+import Matrix
+import Scaling
+import Vector
+
+# The reflection `I - factor * v * transpose(v)`.
+type Reflection[T](v: List[T], factor: T)
+
+## The factors of a matrix. `rows` is the upper triangle of `R`, each row from the diagonal.
+pub opaque type Qr[T](
+  size: Int,
+  columns: Int,
+  reflections: List[Reflection[T]],
+  rows: List[List[T]],
+)
+
+## Factors `a`. A defect if `a` has fewer rows than columns.
+pub fn factor[T: Real](a: Matrix[T]) -> Qr[T] {
+  (rows, columns) = a.size()
+  if rows < columns {
+    panic("Qr.factor was given a matrix of #{rows} by #{columns}")
+  }
+  factor_columns(a.transpose().to_rows(), rows, columns, [], [])
+}
+
+fn factor_columns[T: Real](
+  rest: List[List[T]],
+  size: Int,
+  columns: Int,
+  reflections: List[Reflection[T]],
+  rows: List[List[T]],
+) -> Qr[T] {
+  rest match {
+    [] -> Qr(size:, columns:, reflections: reflections.reverse(), rows: rows.reverse())
+    [column, ..more] -> {
+      (h, pivot) = reflection_of(column)
+      reflected = more.map(|c| reflect(h, c))
+      row = [pivot, ..reflected.map(first)]
+      factor_columns(reflected.map(tail), size, columns, [h, ..reflections], [row, ..rows])
+    }
+  }
+}
+
+# The reflection that takes `x` to `(pivot, 0, ..., 0)`. The sign of `pivot` is opposite to that of
+# the first element, so their difference does not cancel.
+fn reflection_of[T: Real](x: List[T]) -> (Reflection[T], T) {
+  if Scaling.in_range(dot(x, x, Num.zero())) {
+    plain_reflection_of(x)
+  } else {
+    largest = Scaling.largest(x)
+    if Real.less_than(Num.zero(), largest) {
+      (h, pivot) = plain_reflection_of(x.map(|a| a.div(largest)))
+      (h, pivot.mul(largest))
+    } else {
+      plain_reflection_of(x)
+    }
+  }
+}
+
+fn plain_reflection_of[T: Real](x: List[T]) -> (Reflection[T], T) {
+  zero: T = Num.zero()
+  one: T = Num.one()
+  x match {
+    [] -> (Reflection(v: [], factor: zero), zero)
+    [head, ..rest] -> {
+      length = Real.sqrt(dot(x, x, zero))
+      if zero.less_than(length) {
+        pivot = if head.less_than(zero) { length } else { length.neg() }
+        # The square of the length of `v` is `-2 * pivot * (head - pivot)`.
+        lead = head.sub(pivot)
+        (Reflection(v: [lead, ..rest], factor: one.neg().div(pivot.mul(lead))), pivot)
+      } else {
+        # All zeros, or a value that is not a number.
+        (Reflection(v: x, factor: zero), length)
+      }
+    }
+  }
+}
+
+fn reflect[T: Real](h: Reflection[T], x: List[T]) -> List[T] {
+  k = h.factor.mul(dot(h.v, x, Num.zero()))
+  take_multiple(x, h.v, k, [])
+}
+
+fn dot[T: Num](a: List[T], b: List[T], acc: T) -> T {
+  (a, b) match {
+    ([p, ..a1], [q, ..b1]) -> dot(a1, b1, acc.add(p.mul(q)))
+    _                      -> acc
+  }
+}
+
+# `x - k * v`.
+fn take_multiple[T: Num](x: List[T], v: List[T], k: T, acc: List[T]) -> List[T] {
+  (x, v) match {
+    ([p, ..x1], [q, ..v1]) -> take_multiple(x1, v1, k, [p.sub(q.mul(k)), ..acc])
+    _                      -> acc.reverse()
+  }
+}
+
+fn first[T: Num](xs: List[T]) -> T {
+  xs match {
+    [x, ..] -> x
+    []      -> Num.zero()
+  }
+}
+
+fn tail[T](xs: List[T]) -> List[T] {
+  xs match {
+    [_, ..rest] -> rest
+    []          -> []
+  }
+}
+
+## `R`, the square upper triangular matrix.
+pub fn upper[T: Num](q: Qr[T]) -> Matrix[T] {
+  Matrix.from_rows(q.rows.map(|row| prepend_zeros(q.columns - List.length(row), row)))
+}
+
+fn prepend_zeros[T: Num](count: Int, row: List[T]) -> List[T] {
+  if count <= 0 { row } else { prepend_zeros(count - 1, [Num.zero(), ..row]) }
+}
+
+## The `x` that makes the length of `A * x - b` smallest. `None` if an element of the diagonal of
+## `R` is 0 or not a number: the columns of `A` are then dependent. This does not find all dependent
+## columns. Rounding often leaves a small number in place of the 0, and the answer then has very
+## large elements, as it does for columns that are only nearly dependent. A defect if `b` does not
+## have as many elements as `A` has rows.
+pub fn solve[T: Real](q: Qr[T], b: Vector[T]) -> Option[Vector[T]] {
+  if b.size() != q.size {
+    panic("Qr.solve was given #{q.size} by #{q.columns} and a vector of #{b.size()}")
+  }
+  c = rotate(q.reflections, b.to_list(), [])
+  backward(q.rows.reverse(), c, []).map(Vector.from_list)
+}
+
+# The first elements of `transpose(Q) * b`, one for each reflection, from the last to the first.
+fn rotate[T: Real](reflections: List[Reflection[T]], b: List[T], acc: List[T]) -> List[T] {
+  reflections match {
+    [] -> acc
+    [h, ..more] -> {
+      c = reflect(h, b)
+      rotate(more, tail(c), [first(c), ..acc])
+    }
+  }
+}
+
+# `R * x = c`. `rows` and `c` go from the last to the first, and `x` holds the elements found so
+# far, in order.
+fn backward[T: Real](rows: List[List[T]], c: List[T], x: List[T]) -> Option[List[T]] {
+  (rows, c) match {
+    ([[pivot, ..r], ..rows1], [z, ..c1]) -> if is_nonzero(pivot) {
+      backward(rows1, c1, [z.sub(dot(r, x, Num.zero())).div(pivot), ..x])
+    } else {
+      None
+    }
+    _ -> Some(x)
+  }
+}
+
+fn is_nonzero[T: Real](x: T) -> Bool {
+  zero: T = Num.zero()
+  x.less_than(zero) || zero.less_than(x)
+}

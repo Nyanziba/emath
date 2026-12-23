@@ -11,3 +11,13 @@
 | `factor-graph` | 因子グラフと非線形最小二乗 | 未着手 |
 
 経路生成、制御、SLAM は、別のリポジトリ `emela-robotics` に置く予定です。
+
+## 試す
+
+まだ版を出していないので、`Nyanziba/x` を隣に `emela-x` という名前で clone し、`feat/math` ブランチにしておきます。
+
+```sh
+cd linalg
+emela pome install
+emela test
+```
