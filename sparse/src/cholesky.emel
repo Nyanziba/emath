@@ -1,0 +1,48 @@
+# The Cholesky factorization of a sparse symmetric positive definite matrix.
+#
+# ```emela
+# import Sparse.Cholesky
+#
+# fn solve(a: Symmetric, b: Vector[Float]) -> Option[Vector[Float]] {
+#   Cholesky.factor(a).map(|c| c.solve(b))
+# }
+# ```
+#
+# The unknowns are put in an order in which few zeros of the matrix are lost, and those with nearly
+# the same rows are factored together as a small dense matrix.
+
+import Elimination
+import Elimination.{Factor, Factored, Stuck}
+import Linalg.Vec3.{Vec3}
+import Linalg.Vector
+import Linalg.Vector.{Vector}
+import Structure
+import Symmetric.{Symmetric}
+
+## The factor of a matrix.
+pub opaque type Cholesky(size: Int, factor: Factor)
+
+## Factors `a`. `None` if `a` is not positive definite as far as the rounding can tell, or holds a
+## value that is not a number.
+pub fn factor(a: Symmetric) -> Option[Cholesky] {
+  (cliques, parts) = a.elements().unzip()
+  sizes = List.range(0, (a.size() + 2) / 3).map(|_| 1)
+  structure = Structure.analyze(sizes, cliques)
+  Elimination.factor(Elimination.fill(structure, parts), 0.0) match {
+    Factored(f) -> Some(Cholesky(size: a.size(), factor: f))
+    Stuck(_)    -> None
+  }
+}
+
+## The solution of `a * x = b`. A defect if the size of `b` is not that of `a`.
+pub fn solve(c: Cholesky, b: Vector[Float]) -> Vector[Float] {
+  if b.size() != c.size {
+    panic("Cholesky.solve was given a vector of #{b.size()} for a matrix of size #{c.size}")
+  }
+  at = |i: Int| b.get(i).or(0.0)
+  right = List.range(0, (c.size + 2) / 3).map(
+    |i| Vec3(x: at(3 * i), y: at(3 * i + 1), z: at(3 * i + 2)),
+  )
+  x = Elimination.solve_for(c.factor, right).flat_map(|v| [v.x, v.y, v.z])
+  Vector.from_list(x.take(c.size))
+}

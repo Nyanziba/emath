@@ -1,0 +1,162 @@
+# Symmetric matrices with few elements that are not 0.
+#
+# ```emela
+# import Sparse.Cholesky
+# import Sparse.Symmetric
+#
+# # A chain of three springs. An element beside the diagonal is given once, and stands for both.
+# a = Symmetric.from_triplets(
+#   3,
+#   [(0, 0, 2.0), (1, 1, 2.0), (2, 2, 1.0), (1, 0, -1.0), (2, 1, -1.0)],
+# )
+# Cholesky.factor(a).map(|c| c.solve(Vector.from_list([0.0, 0.0, 1.0]))) # Some of 1, 2, 3
+# ```
+
+import Element.{Element}
+import Linalg.Mat3.{Mat3}
+import Linalg.Vector
+import Linalg.Vector.{Vector}
+import Std.Array
+import Std.Array.{Array}
+import Tile.{ORIGIN, ZERO}
+
+## A symmetric matrix.
+pub opaque type Symmetric(
+  rows: Int,
+  # The elements on the diagonal and below it, by row and then by column, each place once.
+  values: List[(Int, Int, Float)],
+)
+  derive Eq, Show
+
+## The matrix of `size` rows with the elements `(row, column, value)`, and 0 elsewhere. An element
+## stands for its mirror image too, so give only one of the two. Those at the same place are added
+## up. A defect if a place is outside of the matrix.
+pub fn from_triplets(size: Int, triplets: List[(Int, Int, Float)]) -> Symmetric {
+  lower = triplets.map(|(i, j, x)| {
+    if i < 0 || j < 0 || i >= size || j >= size {
+      panic("Symmetric.from_triplets was given (#{i}, #{j}) for a matrix of size #{size}")
+    }
+    if i < j { (j, i, x) } else { (i, j, x) }
+  })
+  sorted = lower.sort_by(
+    |(i, j, _), (k, l, _)| if i == k { Ord.compare(j, l) } else { Ord.compare(i, k) },
+  )
+  Symmetric(rows: size, values: added_up(sorted, []))
+}
+
+fn added_up(
+  sorted: List[(Int, Int, Float)],
+  done: List[(Int, Int, Float)],
+) -> List[(Int, Int, Float)] {
+  sorted match {
+    [] -> done.reverse()
+    [(i, j, x), ..rest] -> done match {
+      [(k, l, y), ..done1] where i == k && j == l -> added_up(rest, [(i, j, y + x), ..done1])
+      _                                           -> added_up(rest, [(i, j, x), ..done])
+    }
+  }
+}
+
+## The number of rows, which is that of the columns.
+pub fn size(a: Symmetric) -> Int {
+  a.rows
+}
+
+## The elements that are held, as `(row, column, value)` on the diagonal and below it.
+pub fn to_triplets(a: Symmetric) -> List[(Int, Int, Float)] {
+  a.values
+}
+
+## `a * v`. A defect if the sizes differ.
+pub fn mul_vec(a: Symmetric, v: Vector[Float]) -> Vector[Float] {
+  if v.size() != a.rows {
+    panic("Symmetric.mul_vec was given a vector of #{v.size()} for a matrix of size #{a.rows}")
+  }
+  at = |i: Int| v.get(i).or(0.0)
+  # A term for each element and one for its mirror image, sorted by row.
+  terms = a.values.flat_map(
+    |(i, j, x)| if i == j {
+      [(i, x * at(i))]
+    } else {
+      [(i, x * at(j)), (j, x * at(i))]
+    },
+  ).sort_by(|(i, _), (j, _)| Ord.compare(i, j))
+  Vector.from_list(row_sums(0, a.rows, terms, 0.0, []))
+}
+
+fn row_sums(
+  row: Int,
+  size: Int,
+  terms: List[(Int, Float)],
+  sum: Float,
+  done: List[Float],
+) -> List[Float] {
+  if row == size {
+    done.reverse()
+  } else {
+    terms match {
+      [(i, x), ..rest] where i == row -> row_sums(row, size, rest, sum + x, done)
+      _                               -> row_sums(row + 1, size, terms, 0.0, [sum, ..done])
+    }
+  }
+}
+
+## The matrix as a sum of elements, each with the unknowns that it touches. An unknown is one tile:
+## three rows, where the last ones may be filled up with the identity.
+pub fn elements(a: Symmetric) -> List[(List[Int], Element)] {
+  tiles = tiles_from(
+    a.values.map(|(i, j, x)| (i / 3, j / 3, 3 * (i % 3) + j % 3, x)).sort_by(
+      |(i, j, _, _), (k, l, _, _)| if i == k { Ord.compare(j, l) } else { Ord.compare(i, k) },
+    ),
+    [],
+  )
+  filled = if a.rows % 3 == 0 {
+    []
+  } else {
+    last = a.rows / 3
+    [(last, last, List.range(a.rows % 3, 3).map(|i| (4 * i, 1.0)))]
+  }
+  tiles.append(filled).map(|(row, column, numbers)| {
+    at = Array.from_list(numbers)
+    if row == column {
+      m = tile(at, True)
+      ([row], Element(tiles: [m], vectors: [ORIGIN]))
+    } else {
+      m = tile(at, False)
+      ([column, row], Element(tiles: [ZERO, m, ZERO], vectors: [ORIGIN, ORIGIN]))
+    }
+  })
+}
+
+# Puts the numbers of each tile together. A number has its place in the tile, row after row.
+fn tiles_from(
+  sorted: List[(Int, Int, Int, Float)],
+  done: List[(Int, Int, List[(Int, Float)])],
+) -> List[(Int, Int, List[(Int, Float)])] {
+  sorted match {
+    [] -> done.reverse()
+    [(i, j, at, x), ..rest] -> done match {
+      [(k, l, numbers), ..done1] where i == k && j == l -> {
+        tiles_from(rest, [(k, l, [(at, x), ..numbers]), ..done1])
+      }
+      _ -> tiles_from(rest, [(i, j, [(at, x)]), ..done])
+    }
+  }
+}
+
+# A tile on the diagonal is given by its lower half.
+fn tile(numbers: Array[(Int, Float)], mirrored: Bool) -> Mat3[Float] {
+  held = |at: Int| numbers.fold(0.0, |acc, (k, x)| if k == at { x } else { acc })
+  e = |i: Int, j: Int| if mirrored && i < j { held(3 * j + i) } else { held(3 * i + j) }
+  Mat3(
+    m00: e(0, 0),
+    m01: e(0, 1),
+    m02: e(0, 2),
+    m10: e(1, 0),
+    m11: e(1, 1),
+    m12: e(1, 2),
+    m20: e(2, 0),
+    m21: e(2, 1),
+    m22: e(2, 2),
+  )
+}

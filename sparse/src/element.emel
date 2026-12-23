@@ -1,0 +1,22 @@
+# A small dense part of a large symmetric system.
+#
+# A sparse matrix is given as a sum of these: each element touches a few unknowns only, and says
+# nothing of the others. The numbers are held in blocks of 3 by 3, called tiles, and an unknown is
+# one tile or several of them.
+
+import Linalg.Mat3.{Mat3}
+import Linalg.Vec3.{Vec3}
+
+## What one element adds to the matrix `H` and to the vector `g` of the system `H * x = -g`. Its
+## solution is where `2 * transpose(g) * x + transpose(x) * H * x` is least.
+##
+## `tiles` is the lower triangle of the element's own matrix, row after row: `H00, H10, H11, H20,
+## ..`, for the tiles of its unknowns in the order in which they are listed. `vectors` is its `g`.
+pub type Element(tiles: List[Mat3[Float]], vectors: List[Vec3[Float]])
+  derive Eq, Show
+
+## The number of tiles that hold `dimension` numbers. What is over is to be filled up, with the
+## identity in the matrix and 0 in the vector.
+pub fn tiles_for(dimension: Int) -> Int {
+  (dimension + 2) / 3
+}

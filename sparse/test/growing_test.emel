@@ -1,0 +1,227 @@
+import Element.{Element}
+import Elimination
+import Elimination.{Solved, Undetermined}
+import Growing
+import Growing.{Growing, Loose}
+import Linalg.Cholesky
+import Linalg.Mat3
+import Linalg.Mat3.{Mat3}
+import Linalg.Matrix
+import Linalg.Vec3
+import Linalg.Vec3.{Vec3}
+import Linalg.Vector
+import Structure
+
+# What comes in one step: the sizes of new unknowns, and the lists of unknowns that new elements
+# touch.
+type Step(sizes: List[Int], cliques: List[List[Int]])
+
+# Unknowns of one and two tiles in a chain, with loops back to old ones, two at once, a step without
+# new unknowns, and one that ties two chains that were apart.
+fn steps() -> List[Step] {
+  chain = List.range(1, 14).map(|k| {
+    loop_back = if k % 4 == 3 { [[k, k - 3]] } else { [] }
+    Step(sizes: [size_of(k)], cliques: [[k - 1, k], ..loop_back])
+  })
+  [
+    Step(sizes: [size_of(0)], cliques: [[0]]),
+    ..chain.append(
+      [
+        Step(sizes: [size_of(14), size_of(15)], cliques: [[14], [15, 14], [15, 2, 9]]),
+        Step(sizes: [], cliques: [[0, 13]]),
+        Step(sizes: [size_of(16)], cliques: [[16]]),
+        Step(sizes: [size_of(17)], cliques: [[16, 17]]),
+        Step(sizes: [], cliques: [[5, 17]]),
+      ],
+    ),
+  ]
+}
+
+fn size_of(unknown: Int) -> Int {
+  1 + unknown % 3 / 2
+}
+
+fn random(seed: Int) -> Float {
+  a = Int.bit_and(seed * 1103515245 + 12345, 2147483647)
+  b = Int.bit_and(Int.bit_xor(a, Int.shift_right(a, 11)) * 69069 + 1, 2147483647)
+  Float.from_int(b % 2001 - 1000) / 1000.0
+}
+
+fn random_tile(seed: Int) -> Mat3[Float] {
+  r = |i: Int| random(seed * 31 + i)
+  Mat3(
+    m00: r(0),
+    m01: r(1),
+    m02: r(2),
+    m10: r(3),
+    m11: r(4),
+    m12: r(5),
+    m20: r(6),
+    m21: r(7),
+    m22: r(8),
+  )
+}
+
+# `transpose(J) * J + identity` for a random row `J` of tiles.
+fn element(seed: Int, clique: List[Int]) -> Element {
+  count = clique.fold(0, |acc, u| acc + size_of(u))
+  row = List.range(0, count).map(|i| random_tile(97 * seed + i))
+  tiles = row.enumerate().flat_map(
+    |(i, a)| row.take(i + 1).enumerate().map(|(j, b)| {
+      m = a.transpose().mul(b)
+      if i == j { m.add(Mat3.identity()) } else { m }
+    }),
+  )
+  at = |i: Int| random(seed * 53 + i)
+  vectors = List.range(0, count).map(|i| Vec3(x: at(3 * i), y: at(3 * i + 1), z: at(3 * i + 2)))
+  Element(tiles:, vectors:)
+}
+
+fn solved(s: Growing, limit: Float) -> Growing {
+  Growing.solve(s, limit) escape {
+    Loose(unknown:) -> panic("the unknown #{unknown} is loose")
+  }
+}
+
+fn values(s: Growing) -> List[Vec3[Float]] {
+  List.range(0, Growing.size(s)).flat_map(|u| Growing.value(s, u))
+}
+
+# The solution of the whole system from the start.
+fn whole(parts: List[(List[Int], Element)], count: Int) -> List[Vec3[Float]] {
+  (cliques, elements) = parts.unzip()
+  structure = Structure.analyze(List.range(0, count).map(size_of), cliques)
+  Elimination.solve(Elimination.fill(structure, elements), 0.0) match {
+    Solved(x)       -> x
+    Undetermined(t) -> panic("tile #{t} is open")
+  }
+}
+
+fn difference(a: List[Vec3[Float]], b: List[Vec3[Float]]) -> Float {
+  assert a.length() == b.length()
+  a.zip(b).fold(0.0, |acc, (x, y)| Float.max(acc, x.sub(y).norm()))
+}
+
+fn grown(s: Growing, step: Step, seed: Int) -> (Growing, List[(List[Int], Element)]) {
+  parts = step.cliques.enumerate().map(|(i, c)| (c, element(10 * seed + i, c)))
+  (Growing.with_elements(Growing.with_unknowns(s, step.sizes), parts), parts)
+}
+
+fn after_all() -> (Growing, List[(List[Int], Element)]) {
+  steps().enumerate().fold((Growing.empty(), []), |(s, parts), (k, step)| {
+    (s1, new) = grown(s, step, k)
+    (solved(s1, 0.0), parts.append(new))
+  })
+}
+
+@test
+fn agrees_with_the_whole_system_after_each_step() {
+  steps().enumerate().fold((Growing.empty(), []), |(s, parts), (k, step)| {
+    (s1, new) = grown(s, step, k)
+    s2 = solved(s1, 0.0)
+    all = parts.append(new)
+    assert difference(values(s2), whole(all, Growing.size(s2))) < 1.0e-12
+    (s2, all)
+  })
+  ()
+}
+
+@test
+fn takes_other_numbers_for_an_element() {
+  (s, parts) = after_all()
+  changed = [2, 9].map(|i| {
+    (clique, _) = parts.get(i).or(([], Element(tiles: [], vectors: [])))
+    (i, element(1000 + i, clique))
+  })
+  parts1 = parts.enumerate().map(|(i, (clique, old))| {
+    (clique, changed.find(|(j, _)| j == i).map(|(_, new)| new).or(old))
+  })
+  s1 = solved(Growing.with_replaced(s, changed), 0.0)
+  expected = whole(parts1, Growing.size(s))
+  assert difference(values(s1), expected) < 1.0e-12
+  # The numbers did matter, and the old system is as it was.
+  assert difference(values(s), expected) > 1.0e-3
+  assert difference(values(s), whole(parts, Growing.size(s))) < 1.0e-12
+}
+
+@test
+fn names_the_unknown_that_is_loose() {
+  (s, _) = after_all()
+  next = Growing.size(s)
+  s1 = Growing.with_unknowns(s, [1, 1])
+  s2 = Growing.with_elements(s1, [([next], element(500, [next]))])
+  loose = {
+    Growing.solve(s2, 0.0)
+    None
+  } escape {
+    Loose(unknown:) -> Some(unknown)
+  }
+  assert loose == Some(next + 1)
+}
+
+@test
+fn keeps_what_changes_less_than_the_limit() {
+  (s, _) = after_all()
+  step = Step(sizes: [size_of(18)], cliques: [[17, 18]])
+  (s1, _) = grown(s, step, 60)
+  exact = solved(s1, 0.0)
+  near = solved(s1, 1.0e9)
+  # Only the fronts that were eliminated again have new values.
+  kept = values(s).zip(values(near)).filter(|(a, b)| a == b).length()
+  moved = values(s).zip(values(exact)).filter(|(a, b)| a == b).length()
+  assert kept > moved
+  assert Growing.moved_over(near, 0.0).length() < Growing.moved_over(exact, 0.0).length()
+}
+
+@test
+fn blocks_of_the_inverse_agree_with_the_dense_one() {
+  (s, parts) = after_all()
+  starts = List.range(0, Growing.size(s)).map(
+    |u| List.range(0, u).fold(0, |acc, v| acc + size_of(v)),
+  )
+  tiles_at = |u: Int| {
+    first = starts.get(u).or(0)
+    List.range(first, first + size_of(u))
+  }
+  n = 3 * List.range(0, Growing.size(s)).fold(0, |acc, u| acc + size_of(u))
+  dense = parts.fold(Matrix.zeros(n, n), |acc, (clique, e)| {
+    at = clique.flat_map(tiles_at)
+    lower = at.enumerate().flat_map(|(i, row)| at.take(i + 1).map(|column| (row, column)))
+    lower.zip(e.tiles).fold(
+      acc,
+      |m, ((row, column), t)| Matrix.tabulate(n, n, |i, j| {
+        old = m.get(i, j).or(0.0)
+        if i / 3 == row && j / 3 == column {
+          old + number(t, i % 3, j % 3)
+        } else {
+          if i / 3 == column && j / 3 == row { old + number(t, j % 3, i % 3) } else { old }
+        }
+      }),
+    )
+  })
+  factor = Cholesky.factor(dense) match {
+    Some(f) -> f
+    None    -> panic("the matrix of the test is not positive definite")
+  }
+  unknowns = [17, 2, 9]
+  tiles = unknowns.flat_map(tiles_at)
+  blocks = Growing.inverse_blocks(s, unknowns)
+  assert blocks.length() == tiles.length()
+  tiles.zip(List.range(0, tiles.length())).each(
+    |(column, b)| List.range(0, 3).each(|k| {
+      x = factor.solve(Vector.tabulate(n, |i| if i == 3 * column + k { 1.0 } else { 0.0 }))
+      tiles.enumerate().each(
+        |(a, row)| List.range(0, 3).each(|i| {
+          found = blocks.get(a).and_then(|r| r.get(b)).map(|m| number(m, i, k)).or(9.0)
+          assert Float.abs(found - x.get(3 * row + i).or(-9.0)) < 1.0e-13
+        }),
+      )
+    }),
+  )
+}
+
+fn number(m: Mat3[Float], i: Int, j: Int) -> Float {
+  unit = |k: Int| if k == j { 1.0 } else { 0.0 }
+  v = m.mul_vec(Vec3(x: unit(0), y: unit(1), z: unit(2)))
+  if i == 0 { v.x } else { if i == 1 { v.y } else { v.z } }
+}
