@@ -225,3 +225,43 @@ fn number(m: Mat3[Float], i: Int, j: Int) -> Float {
   v = m.mul_vec(Vec3(x: unit(0), y: unit(1), z: unit(2)))
   if i == 0 { v.x } else { if i == 1 { v.y } else { v.z } }
 }
+
+# Springs of length 0 between neighbors, and one that pulls the unknown 20 to `x`.
+fn chain(count: Int, x: Float) -> Growing {
+  springs = List.range(1, count).map(|i| ([i - 1, i], spring()))
+  Growing.empty().with_unknowns(List.range(0, count).map(|_| 1)).with_elements(
+    [([20], pull(x)), ..springs],
+  )
+}
+
+fn pull(x: Float) -> Element {
+  Element(tiles: [Mat3.identity()], vectors: [Vec3(x: -x, y: 0.0, z: 0.0)])
+}
+
+fn spring() -> Element {
+  one: Mat3[Float] = Mat3.identity()
+  Element(tiles: [one, one.scale(-1.0), one], vectors: [Vec3.zero(), Vec3.zero()])
+}
+
+fn are_all(s: Growing, x: Float) -> Bool {
+  values(s).all(|v| Float.abs(v.x - x) < 1.0e-14)
+}
+
+@test
+fn a_smaller_limit_finds_what_a_larger_one_left() {
+  s = solved(chain(40, 0.0), 0.0)
+  left = solved(s.with_replaced([(0, pull(1.0))]), 1000.0)
+  assert !are_all(left, 1.0)
+  assert are_all(solved(left, 0.0), 1.0)
+}
+
+@test
+fn finds_the_values_that_were_cleared() {
+  s = solved(chain(40, 1.0), 0.0)
+  assert are_all(s, 1.0)
+  assert are_all(solved(s.cleared([0]), 0.0), 1.0)
+  assert are_all(solved(s.cleared(List.range(5, 40)), 0.0), 1.0)
+  # The new values are 0 too, but not those that the others were found with.
+  middle = List.range(10, 31)
+  assert are_all(solved(s.cleared(middle).with_replaced([(0, pull(0.0))]), 0.0), 0.0)
+}

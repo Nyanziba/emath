@@ -23,7 +23,8 @@ import Symmetric.{Symmetric}
 pub opaque type Cholesky(size: Int, factor: Factor)
 
 ## Factors `a`. `None` if `a` is not positive definite as far as the rounding can tell, or holds a
-## value that is not a number.
+## value that is not a number. Rounding can hide that a large matrix is singular: the solutions then
+## have very large elements.
 pub fn factor(a: Symmetric) -> Option[Cholesky] {
   (cliques, parts) = a.elements().unzip()
   sizes = List.range(0, (a.size() + 2) / 3).map(|_| 1)

@@ -362,7 +362,7 @@ fn updated(
     [] -> (least, buckets, degrees, member_of)
     [u, ..rest1] -> {
       # What the new group covers does not need to be listed any more.
-      around = not_covered(Table.at(member_of, u), outside)
+      around = not_covered(Table.at(member_of, u), outside, [])
       size = size_of(sizes, u)
       inside = weight - size
       old = Table.at(degrees, u)
@@ -388,13 +388,11 @@ fn updated(
   }
 }
 
-fn not_covered(groups: List[Int], outside: Array[Array[Int]]) -> List[Int] {
+fn not_covered(groups: List[Int], outside: Array[Array[Int]], acc: List[Int]) -> List[Int] {
   groups match {
-    [] -> []
-    [e, ..rest] -> if Table.at(outside, e) > 0 {
-      [e, ..not_covered(rest, outside)]
-    } else {
-      not_covered(rest, outside)
+    [] -> acc.reverse()
+    [e, ..rest] -> {
+      not_covered(rest, outside, if Table.at(outside, e) > 0 { [e, ..acc] } else { acc })
     }
   }
 }

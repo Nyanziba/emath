@@ -165,9 +165,13 @@ pub fn factor(system: System, damping: Float) -> Factoring {
   }
 }
 
-## The solution of `H * x = right`, whose tiles are in the order of the unknowns.
+## The solution of `H * x = right`, whose tiles are in the order of the unknowns. A defect if `right`
+## does not have as many tiles as the system.
 pub fn solve_for(f: Factor, right: List[Vec3[Float]]) -> List[Vec3[Float]] {
   places = f.structure.places
+  if right.length() != places.length() {
+    panic("Elimination.solve_for was given #{right.length()} tiles for #{places.length()}")
+  }
   loads = places.zip(right).fold(
     Table.repeat(ORIGIN, places.length()),
     |t, (place, v)| Table.set(t, place, v),

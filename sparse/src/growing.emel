@@ -54,8 +54,9 @@ pub opaque type Growing(
   touched: List[Int],
   around: List[Int],
   fresh: Int,
-  # The tiles whose values the last solution changed.
+  # The tiles whose values the last solution changed, and its limit.
   moved: List[Int],
+  limit: Float,
 )
 
 type Unknown(tile: Int, size: Int)
@@ -96,6 +97,7 @@ pub fn empty() -> Growing {
     around: [],
     fresh: 0,
     moved: [],
+    limit: 0.0,
   )
 }
 
@@ -105,8 +107,11 @@ pub fn size(s: Growing) -> Int {
 }
 
 ## Adds unknowns of `sizes` tiles, whose values are 0. Each needs an element before the system is
-## solved again.
+## solved again. A defect if a size is less than 1.
 pub fn with_unknowns(s: Growing, sizes: List[Int]) -> Growing {
+  if sizes.any(|size| size < 1) {
+    panic("Growing.with_unknowns was given the sizes #{sizes}")
+  }
   if sizes.is_empty() {
     s
   } else {
@@ -143,8 +148,12 @@ fn written[A](t: Array[Array[A]], first: Int, values: List[A]) -> Array[Array[A]
   }
 }
 
-## Adds elements, each with the unknowns that it touches. No unknown may be listed twice in one.
+## Adds elements, each with the unknowns that it touches. No unknown may be listed twice in one. A
+## defect if there is no such unknown.
 pub fn with_elements(s: Growing, added: List[(List[Int], Element)]) -> Growing {
+  if added.any(|(members, _)| members.any(|u| u < 0 || u >= s.count)) {
+    panic("Growing.with_elements was given an unknown that is not among the #{s.count}")
+  }
   if added.is_empty() {
     s
   } else {
@@ -180,10 +189,18 @@ pub fn with_replaced(s: Growing, replaced: List[(Int, Element)]) -> Growing {
   }
 }
 
-## Sets the values of `unknowns` to 0, until the system is solved again.
+## Sets the values of `unknowns` to 0, until the system is solved again. This is for when the place
+## that they are measured from has moved, and their elements are replaced with it.
 pub fn cleared(s: Growing, unknowns: List[Int]) -> Growing {
   tiles = unknowns.flat_map(|u| tiles_of(Table.at(s.unknowns, u)))
-  Growing(values: tiles.fold(s.values, |t, i| Table.set(t, i, ORIGIN)), ..s)
+  # A front was solved with a value that is cleared now only if an element ties the unknown to it or
+  # to a front below. So all of these fronts are eliminated again.
+  around = elements_at(s, unknowns).flat_map(|i| held(s.elements, i).members)
+  Growing(
+    values: tiles.fold(s.values, |t, i| Table.set(t, i, ORIGIN)),
+    around: s.around.append(around),
+    ..s,
+  )
 }
 
 ## The numbers of the elements that touch one of `unknowns`.
@@ -224,9 +241,13 @@ fn distinct(numbers: List[Int], count: Int) -> List[Int] {
 
 # The elimination.
 
-## Solves the system, as far as something changed. A value is kept, and what depends on it alone is
-## not looked at, where no number would change by more than `limit`. With 0, the solution is that of
-## the whole system. `Loose` if the elements do not determine an unknown.
+## Solves the system, as far as something changed. In the part that is not eliminated again, a value
+## is kept, and what depends on it alone is not looked at, where no number would change by more than
+## `limit`. With 0, the solution is that of the whole system. A smaller limit than the last one looks
+## at all values once.
+##
+## `Loose` if the elements do not determine an unknown. Rounding can hide this, mostly in a large
+## system: some values are then very large instead.
 ##
 ## The unknowns of the new elements are eliminated last, since the next elements often touch them
 ## again, and the fewer fronts are above them, the fewer are taken away.
@@ -279,10 +300,19 @@ pub fn solve(s: Growing, limit: Float) -> Growing fails Loose {
     Built(t)   -> t
     Open(tile) -> fail Loose(unknown: Table.at(s.owners, tile))
   }
-  (values, moved) = substituted(tree.fresh, tree.fronts, s.values, s.tiles, limit)
+  (values, moved) = if limit < s.limit {
+    # What the larger limit left as it was is not known, so all values are found again.
+    roots = List.range(0, s.tiles).filter(
+      |t| Table.at(tree.homes, t) == t && Table.at(tree.parents, t) == NONE,
+    )
+    all_carried(roots, tree.fronts, limit, s.values, Table.repeat(False, s.tiles), [])
+  } else {
+    substituted(tree.fresh, tree.fronts, s.values, s.tiles, limit)
+  }
   Growing(
     values:,
     moved:,
+    limit:,
     homes: tree.homes,
     fronts: tree.fronts,
     parents: tree.parents,
@@ -448,6 +478,25 @@ fn carried(
       } else {
         carried(rest, fronts, limit, values, moved, tiles)
       }
+    }
+  }
+}
+
+# As `carried`, but looks at every front.
+fn all_carried(
+  pending: List[Int],
+  fronts: Array[Array[Option[Node]]],
+  limit: Float,
+  values: Array[Array[Vec3[Float]]],
+  moved: Array[Array[Bool]],
+  tiles: List[Int],
+) -> (Array[Array[Vec3[Float]]], List[Int]) {
+  pending match {
+    [] -> (values, tiles)
+    [id, ..rest] -> {
+      n = node(fronts, id)
+      (values1, moved1, tiles1) = stepped(n, solved(n, values), limit, values, moved, tiles)
+      all_carried(n.children.append(rest), fronts, limit, values1, moved1, tiles1)
     }
   }
 }

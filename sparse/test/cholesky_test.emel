@@ -105,3 +105,15 @@ fn adds_up_what_is_at_the_same_place() {
   a = Symmetric.from_triplets(2, [(0, 1, 1.0), (1, 1, 2.0), (1, 0, 3.0)])
   assert a.to_triplets() == [(1, 0, 4.0), (1, 1, 2.0)]
 }
+
+@test
+fn solves_with_one_unknown_tied_to_all_others() {
+  n = 18000
+  diagonal = List.range(1, n).map(|i| (i, i, 2.0))
+  a = Symmetric.from_triplets(
+    n,
+    [(0, 0, Float.from_int(n)), ..diagonal.append(List.range(1, n).map(|i| (i, 0, 1.0)))],
+  )
+  ones = Vector.from_list(List.range(0, n).map(|_| 1.0))
+  assert largest(solution(a, a.mul_vec(ones)).sub(ones)) < 1.0e-9
+}
