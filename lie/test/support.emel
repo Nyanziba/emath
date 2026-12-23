@@ -1,0 +1,56 @@
+# What the tests of this Pome share.
+
+import Autodiff.Dual
+import Autodiff.Dual.{Dual}
+import Linalg.Mat3
+import Linalg.Mat3.{Mat3}
+import Linalg.Vec3.{Vec3}
+
+# 0, both sides of the angles at which the formulas switch to series (1 for `sine_defect(angle)`, 2
+# for `sinc(angle / 2)`, 4 for `sinc(angle / 4)`), and both sides of the ends of the range of `log`.
+const ANGLES: List[Float] = [
+  0.0,
+  1.0e-300,
+  1.0e-9,
+  1.0e-4,
+  0.3,
+  0.999999,
+  1.000001,
+  1.999999,
+  2.000001,
+  3.0,
+  3.141592653589,
+  -1.0e-9,
+  -0.7,
+  -1.5707963267948966,
+  -2.5,
+  -3.141592653589,
+]
+
+pub fn angles() -> List[Float] {
+  ANGLES
+}
+
+pub fn largest(m: Mat3[Float]) -> Float {
+  [m.m00, m.m01, m.m02, m.m10, m.m11, m.m12, m.m20, m.m21, m.m22].fold(
+    0.0,
+    |acc, x| Float.max(acc, Float.abs(x)),
+  )
+}
+
+pub fn is_close(a: Mat3[Float], b: Mat3[Float], tolerance: Float) -> Bool {
+  largest(a.sub(b)) <= tolerance
+}
+
+## The matrix of the derivatives of `f` at `v`, one column for each component.
+pub fn jacobian(f: fn(Vec3[Dual[Float]]) -> Vec3[Dual[Float]], v: Vec3[Float]) -> Mat3[Float] {
+  x = Dual.constant(v.x)
+  y = Dual.constant(v.y)
+  z = Dual.constant(v.z)
+  slopes = |w: Vec3[Dual[Float]]| Vec3(x: w.x.slope, y: w.y.slope, z: w.z.slope)
+  Mat3.from_rows(
+    slopes(f(Vec3(x: Dual.variable(v.x), y:, z:))),
+    slopes(f(Vec3(x:, y: Dual.variable(v.y), z:))),
+    slopes(f(Vec3(x:, y:, z: Dual.variable(v.z)))),
+  ).transpose()
+}
