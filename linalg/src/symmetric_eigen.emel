@@ -14,8 +14,8 @@
 # diagonal. The vectors are held as rows, so that each rotation runs along two arrays.
 #
 # With numbers that carry a derivative, that of `values` is right, but not always that of `vectors`.
-# Where the matrix is diagonal already, wholly or in blocks, there is no rotation, and what it would add
-# to the derivative is lost.
+# Where the matrix is diagonal already, but for the rounding, wholly or in blocks, there is no rotation,
+# and what it would add to the derivative is lost.
 
 import Math.Numeric.{Num, Real}
 import Householder.{Reflection}
