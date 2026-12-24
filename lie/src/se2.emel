@@ -159,11 +159,7 @@ pub fn right_jacobian[T: Real](v: Vec3[T]) -> Mat3[T] {
 ## `2π`, where the inverse exists.
 pub fn right_jacobian_inverse[T: Real](v: Vec3[T]) -> Mat3[T] {
   half = halved(v.z)
-  # `(1 - half_cotangent(half)) / v.z^2`, without the subtraction of nearly equal numbers.
-  quarter = Coefficient.sinc(halved(half))
-  k = halved(quarter.mul(quarter)).sub(Coefficient.sine_defect(half)).div(
-    Coefficient.sinc(half).mul(Real.from_int(4)),
-  )
+  k = Coefficient.cotangent_defect(v.z)
   column = turn(v.z.mul(k), Real.from_float(-0.5), Vec2(x: v.x, y: v.y))
   upper(half_cotangent(half), half, column)
 }

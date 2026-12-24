@@ -1,0 +1,371 @@
+import Autodiff.Dual
+import Autodiff.Dual.{Dual}
+import Linalg.Mat3
+import Linalg.Mat3.{Mat3}
+import Linalg.Mat6
+import Linalg.Mat6.{Mat6}
+import Linalg.Matrix
+import Linalg.Matrix.{Matrix}
+import Linalg.Vec2.{Vec2}
+import Linalg.Vec3
+import Linalg.Vec3.{Vec3}
+import Linalg.Vec6
+import Linalg.Vec6.{Vec6}
+import Linalg.Vector
+import Math.{PI}
+import Math.Numeric.{Num}
+import Se2
+import Se3
+import Se3.{Se3}
+import So3
+import Support
+
+fn velocities() -> List[Vec6[Float]] {
+  Support.rotation_vectors(Support.angles()).map(with_translation)
+}
+
+fn with_translation(w: Vec3[Float]) -> Vec6[Float] {
+  Vec6(head: Vec3(x: 1.5, y: -2.5, z: 2.0), tail: w)
+}
+
+const ROTATION: Vec3[Float] = Vec3(x: 1.2, y: -0.7, z: 1.6)
+const TRANSLATION: Vec3[Float] = Vec3(x: 3.0, y: -4.0, z: 0.5)
+
+fn pose() -> Se3[Float] {
+  Se3.from_parts(So3.exp(ROTATION), TRANSLATION)
+}
+
+# `pose()` as a value that does not depend on the variable.
+fn still() -> Se3[Dual[Float]] {
+  Se3.from_parts(So3.exp(Support.constant(ROTATION)), Support.constant(TRANSLATION))
+}
+
+fn is_close(a: Se3[Float], b: Se3[Float], tolerance: Float) -> Bool {
+  distance(a.to_matrix(), b.to_matrix()) <= tolerance
+}
+
+fn distance(a: Matrix[Float], b: Matrix[Float]) -> Float {
+  a.sub(b).to_rows().flatten().fold(0.0, |acc, x| Float.max(acc, Float.abs(x)))
+}
+
+fn size(v: Vec6[Float]) -> Float {
+  Float.max(Support.size(v.head), Support.size(v.tail))
+}
+
+@test
+fn compose_chains_frames() {
+  quarter = So3.exp(Vec3(x: 0.0, y: 0.0, z: 1.5707963267948966))
+  map_robot = Se3.from_parts(quarter, Vec3(x: 2.0, y: 1.0, z: 0.0))
+  robot_lidar = Se3.from_parts(So3.identity(), Vec3(x: 0.5, y: 0.0, z: 0.25))
+  map_lidar = map_robot.compose(robot_lidar)
+  assert Support.size(map_lidar.translation().sub(Vec3(x: 2.0, y: 1.5, z: 0.25))) <= 2.3e-16
+  p = Vec3(x: 0.25, y: -0.75, z: 1.0)
+  assert Support.size(map_lidar.act(p).sub(map_robot.act(robot_lidar.act(p)))) <= 4.5e-16
+}
+
+@test
+fn compose_is_the_product_of_the_matrices() {
+  a = pose()
+  velocities().each(|v| {
+    b = Se3.exp(v)
+    assert distance(a.compose(b).to_matrix(), a.to_matrix().mul(b.to_matrix())) <= 4.0e-15
+    assert is_close(b.compose(b.inverse()), Se3.identity(), 4.0e-15)
+    assert is_close(a.between(b), a.inverse().compose(b), 5.0e-15)
+  })
+}
+
+@test
+fn act_is_the_product_with_the_matrix() {
+  a = pose()
+  p = Vec3(x: 3.0, y: -0.5, z: 2.0)
+  q = a.act(p)
+  column = a.to_matrix().mul_vec(Vector.from_list([p.x, p.y, p.z, 1.0]))
+  assert column.sub(Vector.from_list([q.x, q.y, q.z, 1.0])).norm() <= 2.0e-15
+}
+
+@test
+fn between_poses_far_from_the_origin() {
+  far = Vec3(x: 3.0e8, y: -5.0e8, z: 1.0e8)
+  step = Vec3(x: 0.5, y: 0.25, z: -0.125)
+  a = Se3.from_parts(pose().rotation(), far)
+  b = Se3.from_parts(pose().rotation(), far.add(step))
+  found = a.between(b).translation()
+  assert Support.size(a.rotation().act(found).sub(step)) <= 4.5e-16
+}
+
+@test
+fn exp_of_a_half_turn() {
+  # A half turn at speed π along x is a half circle of diameter 2, to the left. Moving along the axis
+  # at the same time makes it a screw.
+  velocity = Vec6(
+    head: Vec3(x: 3.141592653589793, y: 0.0, z: 1.0),
+    tail: Vec3(x: 0.0, y: 0.0, z: 3.141592653589793),
+  )
+  found = Se3.exp(velocity).translation()
+  assert Support.size(found.sub(Vec3(x: 0.0, y: 2.0, z: 1.0))) <= 4.5e-16
+}
+
+@test
+fn exp_of_a_very_fast_turn() {
+  # Only the motion along the axis is left. The cube of these angles overflows.
+  Support.rotation_vectors([1.0]).each(|u| {
+    [1.0e103, 1.0e154].each(|a| {
+      v = with_translation(u.scale(a))
+      found = Se3.exp(v).translation()
+      assert Support.size(found.sub(u.scale(u.dot(v.head)))) <= 1.0e-15
+    })
+  })
+}
+
+@test
+fn log_undoes_exp() {
+  velocities().each(|v| {
+    assert size(Se3.exp(v).log().sub(v)) <= 2.0e-15
+  })
+}
+
+@test
+fn exp_undoes_log() {
+  # From π up, `log` may find another velocity that leads to the same pose.
+  beyond = Support.rotation_vectors([PI, 3.2, 4.0, 6.0, 6.2, 7.0])
+  velocities().append(beyond.map(with_translation)).each(|v| {
+    a = Se3.exp(v)
+    assert is_close(Se3.exp(a.log()), a, 3.0e-15)
+  })
+}
+
+@test
+fn local_undoes_retract() {
+  a = pose()
+  velocities().each(|v| {
+    assert size(a.local(a.retract(v)).sub(v)) <= 6.0e-15
+  })
+}
+
+@test
+fn adjoint_moves_a_change_to_the_left() {
+  a = pose()
+  velocities().each(|v| {
+    left = Se3.exp(a.adjoint().mul_vec(v)).compose(a)
+    assert is_close(a.retract(v), left, 8.0e-15)
+  })
+}
+
+@test
+fn right_jacobian_is_the_derivative_of_exp() {
+  beyond = Support.rotation_vectors([3.999999, 4.000001, 6.2, 6.283185307179586, 7.5])
+  velocities().append(beyond.map(with_translation)).each(|v| {
+    from = Se3.exp(Support.constant6(v))
+    found = Support.jacobian6(|w| from.local(Se3.exp(w)), v)
+    assert Support.is_close6(Se3.right_jacobian(v), found, 3.0e-15)
+  })
+}
+
+@test
+fn right_jacobian_inverse_is_the_derivative_of_log() {
+  velocities().each(|v| {
+    a = Se3.exp(Support.constant6(v))
+    found = Support.jacobian6(|d| a.retract(d).log(), Vec6.zero())
+    assert Support.is_close6(Se3.right_jacobian_inverse(v), found, 3.0e-15)
+  })
+}
+
+@test
+fn right_jacobian_inverse_undoes_right_jacobian() {
+  # Towards the angle 2π the inverse grows, and the rounding errors grow with it.
+  beyond = Support.rotation_vectors([3.999999, 4.000001, 5.0, 6.0, 6.28])
+  velocities().append(beyond.map(with_translation)).each(|v| {
+    inverse = Se3.right_jacobian_inverse(v)
+    product = Se3.right_jacobian(v).mul(inverse)
+    assert Support.is_close6(product, Mat6.identity(), 1.0e-15 * Support.largest6(inverse))
+    # The tolerance grows with the block above the diagonal, so it says little about the others.
+    assert inverse.m00 == So3.right_jacobian_inverse(v.tail)
+    assert inverse.m11 == inverse.m00
+  })
+}
+
+# The covariance of errors that do not depend on each other.
+fn diagonal[T: Num](head: Vec3[T], tail: Vec3[T]) -> Mat6[T] {
+  Mat6(m00: Mat3.diagonal(head), m01: Mat3.zero(), m10: Mat3.zero(), m11: Mat3.diagonal(tail))
+}
+
+@test
+fn covariance_along_the_axes_of_the_parent() {
+  # Facing y, an error forward in the child frame is an error along y in the parent frame, and an
+  # error of the roll is one around y.
+  a = Se3.from_parts(
+    So3.exp(Vec3(x: 0.0, y: 0.0, z: 1.5707963267948966)),
+    Vec3(x: 5.0, y: 6.0, z: 7.0),
+  )
+  child = diagonal(Vec3(x: 4.0, y: 1.0, z: 9.0), Vec3(x: 0.25, y: 0.5, z: 0.125))
+  parent = a.covariance_in_parent(child)
+  expected = diagonal(Vec3(x: 1.0, y: 4.0, z: 9.0), Vec3(x: 0.5, y: 0.25, z: 0.125))
+  assert Support.is_close6(parent, expected, 2.0e-15)
+  assert Support.is_close6(a.covariance_in_child(parent), child, 4.0e-15)
+}
+
+@test
+fn covariance_in_parent_follows_the_derivative_of_retract() {
+  a = pose()
+  # How the position, and the rotation around the axes of the parent frame, change with `d`.
+  j = Support.jacobian6(
+    |d| {
+      moved = still().retract(d)
+      turned = moved.rotation().compose(still().rotation().inverse())
+      Vec6(head: moved.translation(), tail: turned.log())
+    },
+    Vec6.zero(),
+  )
+  block = |k: Float| Mat3.from_rows(
+    Vec3(x: k, y: 0.5, z: 0.1),
+    Vec3(x: -0.5, y: 1.0, z: -0.2),
+    Vec3(x: 0.3, y: -0.2, z: 0.25),
+  )
+  c = Mat6(m00: block(4.0), m01: block(-1.0), m10: block(0.5), m11: block(2.0))
+  parent = a.covariance_in_parent(c)
+  assert Support.is_close6(parent, j.mul(c).mul(j.transpose()), 1.0e-15)
+  assert Support.is_close6(a.covariance_in_child(parent), c, 2.0e-15)
+}
+
+@test
+fn works_for_a_type_without_division() {
+  a: Se3[Int] = Se3.from_parts(So3.identity(), Vec3(x: 1, y: 2, z: 3))
+  covariance = diagonal(Vec3(x: 4, y: 1, z: 9), Vec3(x: 2, y: 3, z: 5))
+  assert a.covariance_in_parent(covariance) == covariance
+  assert a.act(Vec3(x: 1, y: 1, z: 1)) == Vec3(x: 2, y: 3, z: 4)
+}
+
+# The rows and columns of x, y and the rotation around z.
+fn in_the_plane(m: Mat6[Float]) -> Mat3[Float] {
+  Mat3.from_rows(
+    Vec3(x: m.m00.m00, y: m.m00.m01, z: m.m01.m02),
+    Vec3(x: m.m00.m10, y: m.m00.m11, z: m.m01.m12),
+    Vec3(x: m.m10.m20, y: m.m10.m21, z: m.m11.m22),
+  )
+}
+
+@test
+fn a_pose_in_the_plane_is_that_of_se2() {
+  Support.angles().each(|angle| {
+    v = Vec3(x: 1.5, y: -2.5, z: angle)
+    velocity = Vec6(head: Vec3(x: 1.5, y: -2.5, z: 0.0), tail: Vec3(x: 0.0, y: 0.0, z: angle))
+    a = Se2.exp(v)
+    b = Se3.exp(velocity)
+    p = a.act(Vec2(x: 3.0, y: -4.0))
+    q = b.act(Vec3(x: 3.0, y: -4.0, z: 5.0))
+    assert Support.size(q.sub(Vec3(x: p.x, y: p.y, z: 5.0))) <= 4.0e-15
+    w = b.log()
+    assert Support.size(a.log().sub(Vec3(x: w.head.x, y: w.head.y, z: w.tail.z))) <= 2.0e-15
+    assert Support.is_close(in_the_plane(b.adjoint()), a.adjoint(), 2.0e-15)
+    j = in_the_plane(Se3.right_jacobian(velocity))
+    assert Support.is_close(j, Se2.right_jacobian(v), 1.0e-15)
+    i = in_the_plane(Se3.right_jacobian_inverse(velocity))
+    assert Support.is_close(i, Se2.right_jacobian_inverse(v), 1.0e-15)
+  })
+}
+
+# `v` as a velocity that changes.
+fn moving(v: Vec6[Float]) -> Vec6[Dual[Float]] {
+  direction = Vec6(head: Vec3(x: -1.0, y: 0.5, z: 0.25), tail: Vec3(x: 0.5, y: -2.0, z: 1.0))
+  Support.constant6(v).add(Support.constant6(direction).scale(Dual.variable(0.0)))
+}
+
+@test
+fn the_jacobians_can_be_differentiated() {
+  velocities().each(|v| {
+    a = Se3.exp(Support.constant6(moving(v)))
+    j = Support.jacobian6(|w| a.local(Se3.exp(w)), moving(v))
+    found = Support.matrix_slopes6(Se3.right_jacobian(moving(v)))
+    assert Support.is_close6(found, Support.matrix_slopes6(j), 6.0e-15)
+    i = Support.jacobian6(|d| a.retract(d).log(), Vec6.zero())
+    inverse = Support.matrix_slopes6(Se3.right_jacobian_inverse(moving(v)))
+    assert Support.is_close6(inverse, Support.matrix_slopes6(i), 6.0e-15)
+  })
+}
+
+# The matrix that takes `u` to the bracket of `v` and `u`.
+fn bracket(v: Vec6[Float]) -> Mat6[Float] {
+  turn = Support.cross(v.tail)
+  Mat6(m00: turn, m01: Support.cross(v.head), m10: Mat3.zero(), m11: turn)
+}
+
+@test
+fn derivative_of_act() {
+  # `a.retract(d).act(p)` is about `a.act(p + d.head + d.tail.cross(p))`.
+  p = Vec3(x: 0.5, y: 2.0, z: -1.0)
+  j = Support.jacobian6(
+    |d| Vec6(head: still().retract(d).act(Support.constant(p)), tail: Vec3.zero()),
+    Vec6.zero(),
+  )
+  m = pose().rotation().to_matrix()
+  assert Support.is_close(j.m00, m, 1.0e-15)
+  assert Support.is_close(j.m01, m.mul(Support.cross(p.neg())), 1.0e-15)
+}
+
+@test
+fn derivative_of_inverse() {
+  # `a.retract(d).inverse()` is `exp(-d).compose(a.inverse())`.
+  back = still().inverse()
+  j = Support.jacobian6(|d| back.local(still().retract(d).inverse()), Vec6.zero())
+  assert Support.is_close6(j, pose().adjoint().scale(-1.0), 4.0e-15)
+}
+
+@test
+fn derivatives_of_the_matrices() {
+  d = Vec6(head: Vec3(x: 0.5, y: 2.0, z: -1.0), tail: Vec3(x: -0.3, y: 0.7, z: 0.2))
+  start: Se3[Dual[Float]] = Se3.identity()
+  a = start.compose(still()).retract(Support.constant6(d).scale(Dual.variable(0.0)))
+  # `adjoint(a.retract(t * d))` is `adjoint(a) * (I + t * bracket(d) + ...)`.
+  adjoint = Support.matrix_slopes6(a.adjoint())
+  assert Support.is_close6(adjoint, pose().adjoint().mul(bracket(d)), 4.0e-15)
+  # The same for `to_matrix`, with the matrix that takes `(p, 1)` to
+  # `(d.tail.cross(p) + d.head, 0)`.
+  slopes = Matrix.from_rows(a.to_matrix().to_rows().map(|row| row.map(|x| x.slope)))
+  turn = Matrix.from_rows(
+    [[0.0, -0.2, 0.7, 0.5], [0.2, 0.0, 0.3, 2.0], [-0.7, -0.3, 0.0, -1.0], [0.0, 0.0, 0.0, 0.0]],
+  )
+  assert distance(slopes, pose().to_matrix().mul(turn)) <= 1.0e-15
+}
+
+@test
+fn derivatives_of_the_covariances() {
+  head = Vec3(x: 4.0, y: 1.0, z: 9.0)
+  tail = Vec3(x: 0.25, y: 0.5, z: 0.125)
+  turn = Vec6(head: Vec3.zero(), tail: Vec3(x: -0.3, y: 0.7, z: 0.2))
+  a = still().retract(Support.constant6(turn).scale(Dual.variable(0.0)))
+  parent = a.covariance_in_parent(diagonal(Support.constant(head), Support.constant(tail)))
+  # With `B` for `bracket(turn)`, the turn by `t * turn` takes `c` to
+  # `c + t * (B * c + c * B^T) + ...`.
+  change = bracket(turn).mul(diagonal(head, tail))
+  expected = pose().covariance_in_parent(change.add(change.transpose()))
+  assert Support.is_close6(Support.matrix_slopes6(parent), expected, 6.0e-15)
+  child = Support.matrix_slopes6(a.covariance_in_child(parent))
+  assert Support.is_close6(child, Mat6.zero(), 4.0e-15)
+}
+
+@test
+fn derivative_of_a_length() {
+  # The length is 5. Its slope is a fifth of the inner product with the direction of `moving`.
+  v = moving(Vec6(head: Vec3(x: 1.0, y: 2.0, z: 2.0), tail: Vec3(x: 0.0, y: 0.0, z: 4.0)))
+  opposite = Vec6.zero().sub(v)
+  assert opposite.neg().norm() == Dual(value: 5.0, slope: 0.9)
+}
+
+@test
+fn second_derivatives_at_0() {
+  a = Vec6(head: Vec3(x: 1.0, y: 2.0, z: -3.0), tail: Vec3(x: 0.5, y: -2.0, z: 1.0))
+  b = Vec6(head: Vec3(x: -2.0, y: 0.5, z: 1.0), tail: Vec3(x: 3.0, y: 1.0, z: -1.5))
+  along = |v: Vec6[Float]| Support.constant6(Support.constant6(v)).scale(Support.twice())
+  # `log(exp(t * a).compose(exp(t * b)))` is `t * (a + b) + t^2 / 2 * bracket(a) * b + ...`.
+  product = Se3.exp(along(a)).compose(Se3.exp(along(b))).log()
+  second = |v: Vec3[Dual[Dual[Float]]]| Support.slopes(Support.slopes(v))
+  found = Vec6(head: second(product.head), tail: second(product.tail))
+  assert size(found.sub(bracket(a).mul_vec(b))) <= 1.0e-15
+  # With `A` for `bracket(a)`, the Jacobian at `t * a` is `I - t / 2 * A + t^2 / 6 * A * A - ...`, and
+  # its inverse `I + t / 2 * A + t^2 / 12 * A * A - ...`.
+  square = bracket(a).mul(bracket(a))
+  j = Support.matrix_slopes6(Support.matrix_slopes6(Se3.right_jacobian(along(a))))
+  assert Support.is_close6(j, square.scale(1.0 / 3.0), 1.0e-15)
+  i = Support.matrix_slopes6(Support.matrix_slopes6(Se3.right_jacobian_inverse(along(a))))
+  assert Support.is_close6(i, square.scale(1.0 / 6.0), 1.0e-15)
+}
