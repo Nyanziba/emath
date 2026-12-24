@@ -1,0 +1,264 @@
+# The eigenvalues and eigenvectors of a symmetric matrix, `A = V * D * transpose(V)`: for example the
+# axes of a covariance.
+#
+# ```emela
+# import Linalg.Matrix.{Matrix}
+# import Linalg.SymmetricEigen
+#
+# fn largest_variance(covariance: Matrix[Float]) -> Option[Float] {
+#   SymmetricEigen.factor(covariance).and_then(|e| e.values().get(2))
+# }
+# ```
+#
+# Householder reflections make the matrix tridiagonal, and QL steps with implicit shifts make that
+# diagonal. The vectors are held as rows, so that each rotation runs along two arrays.
+#
+# With numbers that carry a derivative, that of `values` is right, but not always that of `vectors`.
+# Where the matrix is diagonal already, but for the rounding, wholly or in blocks, there is no rotation,
+# and what it would add to the derivative is lost.
+
+import Math.Numeric.{Num, Real}
+import Householder.{Reflection}
+import Matrix.{Matrix}
+import Std.Array
+import Std.Array.{Array}
+import Vector.{Vector}
+import Householder
+import Kernel
+import Matrix
+import Scaling
+import Vector
+
+## The eigenvalues of a matrix, from the smallest, and the eigenvectors as the columns of `axes`.
+pub opaque type SymmetricEigen[T](found: Vector[T], axes: Matrix[T])
+  derive Eq, Show
+
+# A tridiagonal matrix `T` with `A = Q * T * transpose(Q)`, with its rows and columns from the last to
+# the first. `beside[i]` is the element between `diagonal[i]` and `diagonal[i + 1]`, and the last one
+# is 0. `Q` leaves the first element alone, and is the product of `reflections` for the others.
+#
+# When the rank is low, the rows that are reduced last hold only what the rounding left. The QL steps
+# find the values from the first row on, and the smallest ones soonest, so these rows come first.
+type Tridiagonal[T](diagonal: Array[T], beside: Array[T], reflections: List[Reflection[T]])
+
+## Factors `a`. Reads only the diagonal and the elements below it. `None` if `a` holds a value that is
+## not a number or is infinite, or if the steps do not come to an end. A defect if `a` is not square.
+pub fn factor[T: Real](a: Matrix[T]) -> Option[SymmetricEigen[T]] {
+  (n, columns) = a.size()
+  if n != columns {
+    panic("SymmetricEigen.factor was given a matrix of #{n} by #{columns}")
+  }
+  values = Kernel.mirrored(a.to_array(), n)
+  if Scaling.all_finite(values) { factor_finite(values, n) } else { None }
+}
+
+fn factor_finite[T: Real](values: Array[T], n: Int) -> Option[SymmetricEigen[T]] {
+  scale = Scaling.divisor_of(values)
+  rows = List.range(0, n).map(
+    |i| Array.from_list(List.range(0, n).map(|j| Kernel.at(values, i * n + j).div(scale))),
+  )
+  t = tridiagonal_of(rows)
+  diagonalize(t.diagonal, t.beside, axes_of(t.reflections, n)).map(|pairs| {
+    ordered = pairs.sort_by(|p: Pair[T], q: Pair[T]| Scaling.compare(p.value, q.value))
+    SymmetricEigen(
+      found: Vector.from_list(ordered.map(|p| p.value.mul(scale))),
+      axes: Matrix.from_array(n, n, Array.concat(ordered.map(|p| p.axis))).transpose(),
+    )
+  })
+}
+
+# `rows` is what is left of the matrix: symmetric, with all its elements.
+fn tridiagonal_of[T: Real](rows: List[Array[T]]) -> Tridiagonal[T] {
+  loop go(rows:, diagonal: [], beside: [Num.zero()], reflections: []) {
+    rows match {
+      [] -> Tridiagonal(
+        diagonal: Array.from_list(diagonal),
+        beside: Array.from_list(beside),
+        reflections: reflections.reverse(),
+      )
+      [row] -> go([], [Kernel.at(row, 0), ..diagonal], beside, reflections)
+      [row, last] -> go(
+        [Array.slice(last, 1, 2)],
+        [Kernel.at(row, 0), ..diagonal],
+        [Kernel.at(row, 1), ..beside],
+        reflections,
+      )
+      [row, ..more] -> {
+        (h, pivot) = Householder.reflection_of(Array.slice(row, 1, Array.size(row)))
+        go(
+          reflect_both(h, more),
+          [Kernel.at(row, 0), ..diagonal],
+          [pivot, ..beside],
+          [h, ..reflections],
+        )
+      }
+    }
+  }
+}
+
+# `H * B * H` for the reflection `H`, where `rows` are the rows of `B` with one more element in front.
+# This is `B - v * transpose(w) - w * transpose(v)`.
+fn reflect_both[T: Real](h: Reflection[T], rows: List[Array[T]]) -> List[Array[T]] {
+  v = h.v
+  m = Array.size(v)
+  p = Array.from_list(rows.map(|row| h.factor.mul(Kernel.dot(row, 1, v, 0, m))))
+  k = h.factor.mul(Real.from_float(0.5)).mul(Kernel.dot(v, 0, p, 0, m))
+  w = Kernel.combine(Num.one(), p, k.neg(), v)
+  List.range(0, m).zip(rows).map(|(i, row)| {
+    vi = Kernel.at(v, i)
+    wi = Kernel.at(w, i)
+    # The two products are added first, so that the result is symmetric to the last bit.
+    Array.from_list(
+      List.range(0, m).map(
+        |j| Kernel.at(row, j + 1).sub(vi.mul(Kernel.at(w, j)).add(wi.mul(Kernel.at(v, j)))),
+      ),
+    )
+  })
+}
+
+# The columns of `Q`, from the last to the first.
+fn axes_of[T: Real](reflections: List[Reflection[T]], n: Int) -> Array[Array[T]] {
+  zero: T = Num.zero()
+  one: T = Num.one()
+  if n == 0 {
+    Array.empty()
+  } else {
+    first = Array.from_list(List.range(0, n).map(|i| if i == 0 { one } else { zero }))
+    others = Householder.columns_of(reflections, n - 1, n - 1).map(
+      |x| Array.from_list(
+        List.range(0, n).map(|i| if i == 0 { zero } else { Kernel.at(x, i - 1) }),
+      ),
+    )
+    Array.from_list([first, ..others].reverse())
+  }
+}
+
+# An eigenvalue and its eigenvector.
+type Pair[T](value: T, axis: Array[T])
+
+# The matrix during the QL steps: `diagonal` and `beside` as in `Tridiagonal`, and the vectors so far.
+type Partial[T](diagonal: Array[T], beside: Array[T], axes: Array[Array[T]])
+
+# The elements of `diagonal` before `l` are eigenvalues. `turns` counts the steps. A few times `n` are
+# enough, though one eigenvalue alone may take more than a hundred.
+fn diagonalize[T: Real](
+  diagonal: Array[T],
+  beside: Array[T],
+  axes: Array[Array[T]],
+) -> Option[List[Pair[T]]] {
+  n = Array.size(diagonal)
+  loop go(l: 0, turns: 0, s: Partial(diagonal:, beside:, axes:)) {
+    if l == n {
+      Some(
+        List.range(0, n).map(|i| Pair(value: Kernel.at(s.diagonal, i), axis: Kernel.at(s.axes, i))),
+      )
+    } else {
+      m = end_of_block(s.diagonal, s.beside, l)
+      if m == l {
+        go(l + 1, turns, s)
+      } else if turns == 30 * n {
+        None
+      } else {
+        go(l, turns + 1, step(s, l, m))
+      }
+    }
+  }
+}
+
+# The first place from `l` on where the element beside the diagonal is nothing next to those on it. An
+# element below 1e-110 is nothing too, as the largest one of the matrix is at least about 1e-75. The
+# steps multiply two neighbors, and the product of smaller ones would lose its digits. Then the vectors
+# do not stay at right angles, or the steps do not come to an end.
+fn end_of_block[T: Real](diagonal: Array[T], beside: Array[T], l: Int) -> Int {
+  least: T = Real.from_float(1.0e-110)
+  loop go(m: l) {
+    if m == Array.size(diagonal) - 1 {
+      m
+    } else {
+      a = Scaling.absolute(Kernel.at(diagonal, m))
+      size = a.add(Scaling.absolute(Kernel.at(diagonal, m + 1)))
+      side = Scaling.absolute(Kernel.at(beside, m))
+      more = size.add(side)
+      if least.less_than(side) && size.less_than(more) || Scaling.is_nan(more) {
+        go(m + 1)
+      } else {
+        m
+      }
+    }
+  }
+}
+
+# One implicit QL step on the block from `l` to `m`, with the eigenvalue of its first two rows that is
+# nearer to the first element as the shift. Each rotation changes the vectors `i` and `i + 1`.
+fn step[T: Real](start: Partial[T], l: Int, m: Int) -> Partial[T] {
+  one: T = Num.one()
+  zero: T = Num.zero()
+  two = one.add(one)
+  d = start.diagonal
+  e = start.beside
+  first = Kernel.at(d, l)
+  side = Kernel.at(e, l)
+  half = Kernel.at(d, l + 1).sub(first).div(two.mul(side))
+  root = Scaling.length_of(half, one)
+  lower = half.add(if half.less_than(zero) { root.neg() } else { root })
+  loop go(
+    i: m - 1,
+    sin: one,
+    cos: one,
+    p: zero,
+    g: Kernel.at(d, m).sub(first).add(side.div(lower)),
+    d:,
+    e:,
+    axes: start.axes,
+  ) {
+    if i < l {
+      Partial(
+        diagonal: Array.set(d, l, Kernel.at(d, l).sub(p)),
+        beside: Array.set(Array.set(e, l, g), m, zero),
+        axes:,
+      )
+    } else {
+      f = sin.mul(Kernel.at(e, i))
+      b = cos.mul(Kernel.at(e, i))
+      r = Scaling.length_of(f, g)
+      if Scaling.is_nonzero(r) {
+        sin = f.div(r)
+        cos = g.div(r)
+        next = Kernel.at(d, i + 1).sub(p)
+        t = Kernel.at(d, i).sub(next).mul(sin).add(two.mul(cos).mul(b))
+        p = sin.mul(t)
+        x = Kernel.at(axes, i)
+        y = Kernel.at(axes, i + 1)
+        turned = Array.set(axes, i + 1, Kernel.combine(sin, x, cos, y))
+        go(
+          i - 1,
+          sin,
+          cos,
+          p,
+          cos.mul(t).sub(b),
+          Array.set(d, i + 1, next.add(p)),
+          Array.set(e, i + 1, r),
+          Array.set(turned, i, Kernel.combine(cos, x, sin.neg(), y)),
+        )
+      } else {
+        # The block falls apart here.
+        Partial(
+          diagonal: Array.set(d, i + 1, Kernel.at(d, i + 1).sub(p)),
+          beside: Array.set(Array.set(e, m, zero), i + 1, r),
+          axes:,
+        )
+      }
+    }
+  }
+}
+
+## The eigenvalues, from the smallest.
+pub fn values[T](e: SymmetricEigen[T]) -> Vector[T] {
+  e.found
+}
+
+## The eigenvectors as columns, in the order of `values`: each of the length 1 and at right angles to
+## the others. The sign of a column has no meaning.
+pub fn vectors[T](e: SymmetricEigen[T]) -> Matrix[T] {
+  e.axes
+}

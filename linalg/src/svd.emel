@@ -1,0 +1,249 @@
+# The singular value decomposition `A = U * S * transpose(V)`, where `S` is diagonal: for the rank of
+# a matrix, for the direction in which it is weakest, and for the rotation between two sets of points.
+#
+# ```emela
+# import Linalg.Matrix.{Matrix}
+# import Linalg.Svd
+#
+# # The orthogonal matrix that is nearest to `a`.
+# fn nearest(a: Matrix[Float]) -> Option[Matrix[Float]] {
+#   Svd.factor(a).map(|s| s.left().mul(s.right().transpose()))
+# }
+# ```
+#
+# `PivotedQr` comes first: what follows then depends only on the shorter side of `A`, and starts from
+# rows whose lengths fall. Jacobi rotations bring the rows of `R` to right angles to each other, two at
+# a time. The singular values are the lengths that the rows then have.
+#
+# With numbers that carry a derivative, that of `values` is right, but not always those of `left`,
+# `right` and `solve`. Two rows that are at right angles already, but for the rounding, are not rotated,
+# and what this would add to the derivative is lost. This is so for a diagonal matrix or a rotation, for
+# example. `Qr` and `PivotedQr` have no such gap.
+
+import Math.Numeric.{Num, Real}
+import Matrix.{Matrix}
+import Std.Array
+import Std.Array.{Array}
+import Vector.{Vector}
+import Householder
+import Kernel
+import Matrix
+import PivotedQr
+import Scaling
+import Vector
+
+## The factors of a matrix. The columns of `u` and `v` belong to the elements of `found`, of which the
+## first `independent` are not negligible.
+pub opaque type Svd[T](u: Matrix[T], found: Vector[T], v: Matrix[T], independent: Int)
+  derive Eq, Show
+
+# A row of `R` after some rotations. `values` holds its `n` elements, and after them the column of `J`
+# that belongs to it, where `J` is the product of the rotations. `square` is the square of the length of
+# the row.
+type Row[T](values: Array[T], square: T)
+
+# A singular value with its columns of `J` and of `V`. The latter is empty if the value is 0.
+type Triple[T](value: T, turn: Array[T], axis: Array[T])
+
+## Factors `a`, of any size. `None` if `a` holds a value that is not a number or is infinite, or if the
+## rotations do not come to an end.
+pub fn factor[T: Real](a: Matrix[T]) -> Option[Svd[T]] {
+  (rows, columns) = a.size()
+  if !Scaling.all_finite(a.to_array()) {
+    None
+  } else if rows < columns {
+    factor_tall(a.transpose()).map(
+      |s| Svd(u: s.v, found: s.found, v: s.u, independent: s.independent),
+    )
+  } else {
+    factor_tall(a)
+  }
+}
+
+# `a` has at least as many rows as columns.
+fn factor_tall[T: Real](a: Matrix[T]) -> Option[Svd[T]] {
+  (rows, n) = a.size()
+  values = a.to_array()
+  scale = Scaling.divisor_of(values)
+  scaled = Array.from_list(
+    List.range(0, Array.size(values)).map(|i| Kernel.at(values, i).div(scale)),
+  )
+  q = PivotedQr.factor(Matrix.from_array(rows, n, scaled))
+  # `R = J * S * transpose(W)`, so `A = (Q * J) * S * transpose(P * W)`.
+  turn_until_right(rows_of(q.upper().to_array(), n), n).map(|turned| {
+    triples = Array.to_list(turned).map(|row| triple_of(row, n)).sort_by(
+      |a: Triple[T], b: Triple[T]| Scaling.compare(b.value, a.value),
+    )
+    found = Array.from_list(triples.map(|t| t.value))
+    turns = Matrix.from_array(n, n, Array.concat(triples.map(|t| t.turn)))
+    origins = Array.from_list(q.order())
+    axes = with_complement(triples.map(|t| t.axis), n).map(|w| Kernel.put_back(origins, w))
+    Svd(
+      u: q.orthogonal().mul(turns.transpose()),
+      found: Vector.from_array(found).scale(scale),
+      v: Matrix.from_array(n, n, Array.concat(axes)).transpose(),
+      independent: count_values(found, n),
+    )
+  })
+}
+
+fn rows_of[T: Real](r: Array[T], n: Int) -> Array[Row[T]] {
+  zero: T = Num.zero()
+  one: T = Num.one()
+  Array.from_list(
+    List.range(0, n).map(|i| {
+      values = Array.from_list(
+        List.range(0, 2 * n).map(
+          |j| if j < n {
+            Kernel.at(r, i * n + j)
+          } else if j - n == i {
+            one
+          } else {
+            zero
+          },
+        ),
+      )
+      row_of(values, n)
+    }),
+  )
+}
+
+fn row_of[T: Real](values: Array[T], n: Int) -> Row[T] {
+  Row(values:, square: Kernel.dot(values, 0, values, 0, n))
+}
+
+# Whether the row still has a length. Below this the squares lose their digits, and the row is as good
+# as 0 next to the largest, whose length is at least about 1e-75.
+fn has_length[T: Real](row: Row[T]) -> Bool {
+  Real.less_than(Real.from_float(1.0e-290), row.square)
+}
+
+# Goes through all pairs of rows until none needs a rotation. Each time brings the angles much nearer to
+# right angles than the time before, so a few times are enough.
+fn turn_until_right[T: Real](start: Array[Row[T]], n: Int) -> Option[Array[Row[T]]] {
+  root: T = Real.sqrt(Real.from_int(n))
+  slack = root.mul(Scaling.epsilon())
+  loop go(times: 0, rows: start) {
+    if times == 30 {
+      None
+    } else {
+      (turned, more) = turn_all(rows, n, slack)
+      if more { go(times + 1, turned) } else { Some(turned) }
+    }
+  }
+}
+
+# Turns each pair of rows once, and says whether any pair was not at a right angle.
+fn turn_all[T: Real](start: Array[Row[T]], n: Int, slack: T) -> (Array[Row[T]], Bool) {
+  loop go(p: 0, q: 1, more: False, rows: start) {
+    if p >= n - 1 {
+      (rows, more)
+    } else if q == n {
+      go(p + 1, p + 2, more, rows)
+    } else {
+      x = Kernel.at(rows, p)
+      y = Kernel.at(rows, q)
+      product = Kernel.dot(x.values, 0, y.values, 0, n)
+      if is_right(x, y, product, slack) {
+        go(p, q + 1, more, rows)
+      } else {
+        (x, y) = turn(x, y, product, n)
+        go(p, q + 1, True, Array.set(Array.set(rows, p, x), q, y))
+      }
+    }
+  }
+}
+
+fn is_right[T: Real](x: Row[T], y: Row[T], product: T, slack: T) -> Bool {
+  if has_length(x) && has_length(y) {
+    lengths = Real.sqrt(x.square).mul(Real.sqrt(y.square))
+    !lengths.mul(slack).less_than(Scaling.absolute(product))
+  } else {
+    True
+  }
+}
+
+# The rotation of two rows, by at most 45 degrees, that makes their inner product 0.
+fn turn[T: Real](x: Row[T], y: Row[T], product: T, n: Int) -> (Row[T], Row[T]) {
+  one: T = Num.one()
+  half = y.square.sub(x.square).div(product.add(product))
+  root = Scaling.length_of(half, one)
+  tan = one.div(half.add(if half.less_than(Num.zero()) { root.neg() } else { root }))
+  cos = one.div(Real.sqrt(one.add(tan.mul(tan))))
+  sin = cos.mul(tan)
+  (
+    row_of(Kernel.combine(cos, x.values, sin.neg(), y.values), n),
+    row_of(Kernel.combine(sin, x.values, cos, y.values), n),
+  )
+}
+
+fn triple_of[T: Real](row: Row[T], n: Int) -> Triple[T] {
+  turn = Array.slice(row.values, n, 2 * n)
+  if has_length(row) {
+    length = Real.sqrt(row.square)
+    axis = Array.from_list(List.range(0, n).map(|i| Kernel.at(row.values, i).div(length)))
+    Triple(value: length, turn:, axis:)
+  } else {
+    Triple(value: Num.zero(), turn:, axis: Array.empty())
+  }
+}
+
+# The columns of `W`, where any that are at right angles to the others take the places of the empty ones,
+# which come last.
+fn with_complement[T: Real](axes: List[Array[T]], n: Int) -> List[Array[T]] {
+  known = axes.filter(|w| !Array.is_empty(w))
+  if known.length() == n { known } else { known.append(Householder.complement(known, n)) }
+}
+
+fn count_values[T: Real](found: Array[T], n: Int) -> Int {
+  if n == 0 {
+    0
+  } else {
+    least = Scaling.negligible(Kernel.at(found, 0), n)
+    loop go(k: 0) {
+      if k == n || Scaling.is_at_most(Kernel.at(found, k), least) { k } else { go(k + 1) }
+    }
+  }
+}
+
+## The singular values, from the largest: as many as `A` has rows or columns, whichever is less. None is
+## negative.
+pub fn values[T](s: Svd[T]) -> Vector[T] {
+  s.found
+}
+
+## `U`: the columns that belong to `values`, each of the length 1 and at right angles to the others.
+pub fn left[T](s: Svd[T]) -> Matrix[T] {
+  s.u
+}
+
+## `V`: the columns that belong to `values`, each of the length 1 and at right angles to the others. `A`
+## takes column `k` to column `k` of `U`, times singular value `k`.
+pub fn right[T](s: Svd[T]) -> Matrix[T] {
+  s.v
+}
+
+## The rank of `A` as far as the rounding can tell. A singular value does not count if it is at most the
+## first one times the distance from 1 to the next number, times the number of singular values.
+pub fn rank[T](s: Svd[T]) -> Int {
+  s.independent
+}
+
+## The `x` that makes the length of `A * x - b` smallest, and the shortest such `x` if there are more
+## than one. A defect if `b` does not have as many elements as `A` has rows.
+pub fn solve[T: Real](s: Svd[T], b: Vector[T]) -> Vector[T] {
+  (rows, count) = s.u.size()
+  if b.size() != rows {
+    (columns, _) = s.v.size()
+    panic("Svd.solve was given #{rows} by #{columns} and a vector of #{b.size()}")
+  }
+  zero: T = Num.zero()
+  along = s.u.transpose().mul_vec(b).to_array()
+  found = s.found.to_array()
+  y = Array.from_list(
+    List.range(0, count).map(
+      |k| if k < s.independent { Kernel.at(along, k).div(Kernel.at(found, k)) } else { zero },
+    ),
+  )
+  s.v.mul_vec(Vector.from_array(y))
+}

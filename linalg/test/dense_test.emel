@@ -44,6 +44,15 @@ fn products_of_matrices() {
 }
 
 @test
+fn sums_of_matrices() {
+  a = Matrix.from_rows([[3, 1], [0, -2]])
+  b = Matrix.from_rows([[1, 4], [-5, 2]])
+  assert a.add(b).to_rows() == [[4, 5], [-5, 0]]
+  assert a.sub(b).to_rows() == [[2, -3], [5, -4]]
+  assert a.scale(-3).to_rows() == [[-9, -3], [0, 6]]
+}
+
+@test
 fn parts_of_a_matrix() {
   a = Matrix.tabulate(3, 4, |i, j| 10 * i + j)
   assert a.get(2, 3) == Some(23)

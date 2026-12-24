@@ -1,0 +1,453 @@
+import Math.Numeric.{Real}
+import Matrix.{Matrix}
+import Vector.{Vector}
+import Ldlt
+import Matrix
+import PivotedQr
+import Qr
+import Std.Array
+import Svd
+import SymmetricEigen
+import Vector
+
+# Elements between -1 and 1 that follow from `seed`.
+fn scattered(rows: Int, columns: Int, seed: Int) -> Matrix[Float] {
+  Matrix.tabulate(rows, columns, |i, j| {
+    x = (i * 7919 + j * 104729 + seed * 31337) % 2003
+    Float.from_int(x * x % 2003 - 1001) / 1001.0
+  })
+}
+
+# `scattered` with only `rank` independent columns.
+fn of_rank(rank: Int, rows: Int, columns: Int, seed: Int) -> Matrix[Float] {
+  scattered(rows, rank, seed).mul(scattered(rank, columns, seed + 1))
+}
+
+fn largest(m: Matrix[Float]) -> Float {
+  Array.fold(m.to_array(), 0.0, |acc, x| Float.max(acc, Float.abs(x)))
+}
+
+fn is_near(a: Matrix[Float], b: Matrix[Float], slack: Float) -> Bool {
+  largest(a.sub(b)) <= slack
+}
+
+fn as_column(v: Vector[Float]) -> Matrix[Float] {
+  Matrix.from_array(v.size(), 1, v.to_array())
+}
+
+fn diagonal(v: Vector[Float]) -> Matrix[Float] {
+  n = v.size()
+  Matrix.tabulate(n, n, |i, j| if i == j { v.get(i).or(0.0) } else { 0.0 })
+}
+
+# Whether the columns have the length 1 and are at right angles to each other.
+fn is_orthogonal(m: Matrix[Float]) -> Bool {
+  (_, n) = m.size()
+  is_near(m.transpose().mul(m), Matrix.identity(n), 1.0e-14)
+}
+
+# The columns of `a` in the order `order`.
+fn with_columns(a: Matrix[Float], order: List[Int]) -> Matrix[Float] {
+  (rows, columns) = a.size()
+  origins = Array.from_list(order)
+  Matrix.tabulate(rows, columns, |i, j| a.get(i, Array.get(origins, j).or(-1)).or(0.0))
+}
+
+fn found[T](factors: Option[T]) -> T {
+  factors match {
+    Some(f) -> f
+    None    -> panic("there are no factors")
+  }
+}
+
+fn sizes() -> List[(Int, Int)] {
+  [(1, 1), (2, 2), (3, 3), (5, 3), (9, 9), (17, 4), (20, 20)]
+}
+
+@test
+fn qr_multiplies_back() {
+  sizes().each(|(rows, columns)| {
+    a = scattered(rows, columns, 1)
+    q = Qr.factor(a)
+    assert is_orthogonal(q.orthogonal())
+    assert is_near(q.orthogonal().mul(q.upper()), a, 1.0e-14)
+  })
+}
+
+@test
+fn qr_leaves_a_rest_at_right_angles() {
+  a = scattered(20, 6, 2)
+  b = scattered(20, 1, 3).column(0).or(Vector.zeros(0))
+  x = Qr.factor(a).solve(b).or(Vector.zeros(6))
+  rest = a.mul_vec(x).sub(b)
+  assert largest(as_column(a.transpose().mul_vec(rest))) < 1.0e-13
+}
+
+@test
+fn qr_solves_with_the_transpose() {
+  a = scattered(7, 4, 4)
+  c = Vector.from_list([1.0, -2.0, 0.5, 3.0])
+  x = Qr.factor(a).solve_transposed(c).or(Vector.zeros(7))
+  assert largest(as_column(a.transpose().mul_vec(x).sub(c))) < 1.0e-13
+  # The shortest solution is a combination of the columns of `a`.
+  y = Qr.factor(a).solve(x).or(Vector.zeros(4))
+  assert largest(as_column(a.mul_vec(y).sub(x))) < 1.0e-13
+}
+
+# The columns (1, 3, 1) and (2, 1, -1) of the sizes `s` and `t`, and the right side (1, 2, 4) of the size
+# `u`. The least squares solution is (1.32, -0.88) for sizes of 1.
+fn two_columns(s: Float, t: Float) -> Matrix[Float] {
+  Matrix.from_rows([[s, 2.0 * t], [3.0 * s, t], [s, -t]])
+}
+
+fn is_solution(x: Vector[Float], s: Float, t: Float, u: Float) -> Bool {
+  scaled = Vector.from_list([x.get(0).or(0.0) * s / u, x.get(1).or(0.0) * t / u])
+  largest(as_column(scaled.sub(Vector.from_list([1.32, -0.88])))) < 2.0e-15
+}
+
+@test
+fn qr_solves_for_columns_of_very_different_sizes() {
+  [
+    (1.0, 1.0, 1.0),
+    (1.0e-60, 1.0e-270, 1.0),
+    (1.0e74, 1.0e-250, 1.0),
+    (1.0e40, 1.0e300, 1.0),
+    (1.0e-60, 1.0e-60, 1.0e-270),
+    (1.0e74, 1.0e74, 1.0e235),
+  ].each(|(s, t, u)| {
+    b = Vector.from_list([u, 2.0 * u, 4.0 * u])
+    x = Qr.factor(two_columns(s, t)).solve(b).or(Vector.zeros(2))
+    assert is_solution(x, s, t, u)
+    # A column that is that much smaller than another does not count for the rank.
+    if s == t {
+      assert is_solution(PivotedQr.factor(two_columns(s, t)).solve(b), s, t, u)
+    } else {
+      ()
+    }
+  })
+}
+
+@test
+fn pivoted_qr_multiplies_back() {
+  sizes().append([(3, 5), (4, 17)]).each(|(rows, columns)| {
+    a = scattered(rows, columns, 5)
+    q = PivotedQr.factor(a)
+    assert q.rank() == Int.min(rows, columns)
+    assert is_orthogonal(q.orthogonal())
+    assert is_near(q.orthogonal().mul(q.upper()), with_columns(a, q.order()), 1.0e-14)
+  })
+}
+
+@test
+fn pivoted_qr_finds_the_rank() {
+  [(1, 5, 3), (2, 3, 5), (4, 9, 9), (7, 20, 12), (11, 16, 20)].each(|(rank, rows, columns)| {
+    a = of_rank(rank, rows, columns, 6)
+    assert PivotedQr.factor(a).rank() == rank
+    assert PivotedQr.factor(a.scale(1.0e200)).rank() == rank
+    assert PivotedQr.factor(a.scale(1.0e-200)).rank() == rank
+  })
+  assert PivotedQr.factor(scattered(4, 3, 7).scale(0.0)).rank() == 0
+}
+
+@test
+fn the_rank_counts_what_is_over_the_limit() {
+  # 2 times the distance from 1 to the next number.
+  limit = 4.440892098500626e-16
+  [(limit, 1), (1.0000001 * limit, 2)].each(|(x, rank)| {
+    a = Matrix.from_rows([[1.0, 0.0], [0.0, x]])
+    assert PivotedQr.factor(a).rank() == rank
+    assert found(Svd.factor(a)).rank() == rank
+    assert found(Ldlt.factor(a)).rank() == rank
+  })
+}
+
+@test
+fn the_diagonal_of_pivoted_qr_falls() {
+  # All columns have the same length but for the rounding, and what the first one leaves of the others
+  # is smaller than the rounding of their lengths.
+  a = Matrix.from_rows(
+    [
+      [1.0, 1.0, 1.0, 1.0],
+      [0.0, 1.0e-10, 0.0, 0.0],
+      [0.0, 0.0, 1.0e-8, 0.0],
+      [0.0, 0.0, 0.0, 1.0e-9],
+    ],
+  )
+  q = PivotedQr.factor(a)
+  assert q.order() == [0, 2, 3, 1]
+  assert is_near(q.orthogonal().mul(q.upper()), with_columns(a, q.order()), 1.0e-15)
+}
+
+@test
+fn solutions_at_very_large_and_very_small_sizes() {
+  a = Matrix.from_rows([[3.0, 1.0], [2.0, 4.0], [1.0, 1.0]])
+  b = Vector.from_list([1.0, 2.0, 4.0])
+  x = Qr.factor(a).solve(b).or(Vector.zeros(2))
+  r = PivotedQr.factor(a).upper()
+  values = found(Svd.factor(a)).values()
+  # With the negative ones, the largest element is that only by its magnitude.
+  [1.0, 1.0e200, 1.0e-200, 1.0e-146, -1.0e200, -1.0e-200].each(|s| {
+    q = PivotedQr.factor(a.scale(s))
+    assert q.rank() == 2
+    assert is_near(q.upper().map(|y| Float.abs(y / s)), r.map(Float.abs), 1.0e-14)
+    assert largest(as_column(q.solve(b).scale(s).sub(x))) < 1.0e-14
+    f = found(Svd.factor(a.scale(s)))
+    assert f.rank() == 2
+    assert largest(as_column(f.values().scale(1.0 / Float.abs(s)).sub(values))) < 1.0e-14
+    assert largest(as_column(f.solve(b).scale(s).sub(x))) < 1.0e-14
+  })
+}
+
+@test
+fn a_value_that_is_not_a_number_reaches_the_solution() {
+  nan = 0.0 / 0.0
+  [
+    [[nan, 1.0, 1.0], [1.0, 1.0, 0.0]],
+    [[1.0, 1.0, nan], [1.0, 1.0, 0.0]],
+    [[1.0, 0.0], [0.0, 1.0], [nan, 0.0]],
+  ].each(|rows| {
+    a = Matrix.from_rows(rows)
+    (count, _) = a.size()
+    x = PivotedQr.factor(a).solve(Vector.tabulate(count, |_| 1.0))
+    assert x.to_list().all(Float.is_nan)
+  })
+  # The length of the first column is too large for a number.
+  a = Matrix.from_rows([[1.7e308, 1.0e308], [1.7e308, -1.0e308]])
+  y = PivotedQr.factor(a).solve(Vector.from_list([1.7e308, 1.7e308]))
+  assert y.to_list().any(Float.is_nan)
+}
+
+@test
+fn pivoted_qr_gives_the_shortest_solution() {
+  # x + y = 2 and the same again: the shortest solution is (1, 1).
+  a = Matrix.from_rows([[1.0, 1.0], [2.0, 2.0]])
+  x = PivotedQr.factor(a).solve(Vector.from_list([2.0, 4.0]))
+  assert largest(as_column(x.sub(Vector.from_list([1.0, 1.0])))) < 1.0e-15
+}
+
+@test
+fn two_ways_to_the_shortest_solution() {
+  [(3, 9, 5), (3, 5, 9), (5, 5, 5), (6, 12, 12)].each(|(rank, rows, columns)| {
+    a = of_rank(rank, rows, columns, 8)
+    b = Vector.tabulate(rows, |i| Float.from_int(i % 3) - 1.0)
+    x = PivotedQr.factor(a).solve(b)
+    y = Svd.factor(a).map(|s| s.solve(b)).or(Vector.zeros(columns))
+    assert largest(as_column(x.sub(y))) <= 1.0e-11 * largest(as_column(y))
+  })
+}
+
+@test
+fn ldlt_of_a_known_matrix() {
+  # The largest element of the diagonal, 9, comes first.
+  f = found(Ldlt.factor(Matrix.from_rows([[4.0, 0.0], [3.0, 9.0]])))
+  assert f.order() == [1, 0]
+  assert f.diagonal().to_list() == [9.0, 3.0]
+  assert f.rank() == 2
+  assert f.is_positive()
+  assert !f.is_negative()
+  assert f.determinant() == 27.0
+}
+
+@test
+fn ldlt_multiplies_back() {
+  [(1, 1), (3, 3), (4, 2), (9, 9), (12, 5), (20, 17)].each(|(n, rank)| {
+    g = scattered(n, rank, 9)
+    a = g.mul(g.transpose())
+    [1.0, -1.0].each(|sign| {
+      b = a.scale(sign)
+      f = found(Ldlt.factor(b))
+      assert f.rank() == rank
+      assert f.is_positive() == (sign > 0.0)
+      assert f.is_negative() == (sign < 0.0)
+      assert (f.determinant() == 0.0) == (rank < n)
+      l = f.lower()
+      ordered = with_columns(with_columns(b, f.order()).transpose(), f.order())
+      assert is_near(l.mul(diagonal(f.diagonal())).mul(l.transpose()), ordered, 1.0e-13)
+      # The system has a solution, though there may be others.
+      c = b.mul_vec(Vector.tabulate(n, |i| Float.from_int(i % 4) - 1.5))
+      assert largest(as_column(b.mul_vec(f.solve(c)).sub(c))) < 1.0e-11
+    })
+  })
+}
+
+@test
+fn ldlt_rejects_what_is_not_semidefinite() {
+  assert Ldlt.factor(Matrix.from_rows([[0.0, 1.0], [1.0, 0.0]])) == None
+  assert Ldlt.factor(Matrix.from_rows([[1.0, 0.0], [0.0 / 0.0, 1.0]])) == None
+  assert Ldlt.factor(Matrix.from_rows([[1.0, 0.0], [0.0, 0.0 / 0.0]])) == None
+  assert Ldlt.factor(Matrix.from_rows([[0.0, 0.0], [0.0 / 0.0, 0.0]])) == None
+  # Zero is semidefinite in both ways.
+  f = found(Ldlt.factor(scattered(3, 3, 10).scale(0.0)))
+  assert f.rank() == 0
+  assert f.is_positive() && f.is_negative()
+}
+
+@test
+fn ldlt_of_an_infinite_variance() {
+  # Nothing is known about the second value, and the first one does not suffer from it.
+  infinite = 1.0 / 0.0
+  f = found(Ldlt.factor(Matrix.from_rows([[4.0, 0.0], [0.0, infinite]])))
+  assert f.rank() == 2
+  assert f.determinant() == infinite
+  assert f.is_positive() && !f.is_negative()
+  assert f.solve(Vector.from_list([1.0, 1.0])).to_list() == [0.25, 0.0]
+  # The difference of infinite values is not a number.
+  assert Ldlt.factor(Matrix.from_rows([[infinite, 0.0], [infinite, infinite]])) == None
+}
+
+@test
+fn eigenvalues_of_a_known_matrix() {
+  e = found(SymmetricEigen.factor(Matrix.from_rows([[2.0, 0.0], [1.0, 2.0]])))
+  assert largest(as_column(e.values().sub(Vector.from_list([1.0, 3.0])))) < 1.0e-15
+}
+
+# Whether the factors give `a` back.
+fn are_eigenvectors(a: Matrix[Float], slack: Float) -> Bool {
+  e = found(SymmetricEigen.factor(a))
+  v = e.vectors()
+  is_orthogonal(v) && is_near(v.mul(diagonal(e.values())).mul(v.transpose()), a, slack)
+}
+
+@test
+fn eigenvectors_give_the_matrix_back() {
+  [1, 2, 3, 6, 9, 20].each(|n| {
+    g = scattered(n, n, 11)
+    assert are_eigenvectors(g.add(g.transpose()), 1.0e-14 * Float.from_int(n))
+    # Many eigenvalues are 0.
+    h = scattered(n, 1 + n / 3, 12)
+    assert are_eigenvectors(h.mul(h.transpose()), 1.0e-14 * Float.from_int(n))
+    # All are the same, so that any vectors at right angles do.
+    assert are_eigenvectors(Matrix.identity(n), 1.0e-15)
+    # Half are 0 and half are 1.
+    q = Qr.factor(g).orthogonal()
+    p = q.mul(Matrix.tabulate(n, n, |i, j| if i == j { Float.from_int(i % 2) } else { 0.0 }))
+    assert are_eigenvectors(p.mul(q.transpose()), 1.0e-14)
+  })
+}
+
+@test
+fn eigenvalues_come_from_the_smallest() {
+  g = scattered(15, 15, 13)
+  values = found(SymmetricEigen.factor(g.add(g.transpose()))).values().to_list()
+  assert values.sort_by(Float.compare) == values
+}
+
+@test
+fn eigenvalues_of_very_large_and_very_small_matrices() {
+  a = Matrix.from_rows([[2.0, 1.0], [1.0, 2.0]])
+  [1.0e200, 1.0e-200].each(|s| {
+    values = found(SymmetricEigen.factor(a.scale(s))).values().scale(1.0 / s)
+    assert largest(as_column(values.sub(Vector.from_list([1.0, 3.0])))) < 1.0e-14
+  })
+  # Only a part of the matrix is small.
+  b = Matrix.from_rows([[1.0, 0.0, 0.0], [0.0, 2.0e-90, 0.0], [0.0, 1.0e-90, 2.0e-90]])
+  values = found(SymmetricEigen.factor(b)).values()
+  assert values.to_list().zip([1.0e-90, 3.0e-90, 1.0]).all(
+    |(x, y)| Float.abs(x / y - 1.0) < 1.0e-14,
+  )
+}
+
+@test
+fn eigenvectors_of_very_small_elements_beside_ordinary_ones() {
+  [1.0e-323, 1.0e-310, 1.0e-300, 1.0e-160].each(|x| {
+    a = Matrix.from_rows(
+      [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, -2.0 * x, -9.0 * x, 9.0 * x],
+        [0.0, -9.0 * x, 2.0 * x, -x],
+        [0.0, 9.0 * x, -x, -7.0 * x],
+      ],
+    )
+    assert are_eigenvectors(a, 1.0e-15)
+  })
+  # One ordinary row and column, and small elements in the rest. At about 1e-160, the products of two
+  # of them have few digits left.
+  rows = [[0.0, 1.0, 2.0, 1.0], [1.0, 1.0, 2.0, 0.0], [2.0, 2.0, 3.0, 1.0], [1.0, 0.0, 1.0, 2.0]]
+  [1.0e-90, 1.0e-110, 1.0e-156, 1.0e-158, 1.0e-160, 1.0e-161, 1.0e-200, 1.0e-320].each(|x| {
+    a = Matrix.tabulate(4, 4, |i, j| {
+      v = rows.get(i).and_then(|row| row.get(j)).or(0.0)
+      if i == 0 || j == 0 { v } else { v * x }
+    })
+    assert are_eigenvectors(a, 1.0e-14)
+  })
+  # Two columns of an ordinary size and five small ones.
+  [1.0e-153, 1.0e-155, 1.0e-160].each(|x| {
+    g = scattered(30, 7, 17)
+    h = Matrix.tabulate(30, 7, |i, j| if j < 2 { 1.0 } else { x } * g.get(i, j).or(0.0))
+    assert are_eigenvectors(h.transpose().mul(h), 1.0e-13)
+  })
+}
+
+@test
+fn factors_of_symmetric_matrices_come_from_the_lower_half() {
+  a = Matrix.from_rows([[2.0, 1.0, 0.5], [1.0, 2.0, 0.25], [0.5, 0.25, 3.0]])
+  [0.0 / 0.0, 1.0 / 0.0, 1.7e308].each(|x| {
+    b = Matrix.from_rows([[2.0, x, x], [1.0, 2.0, x], [0.5, 0.25, 3.0]])
+    assert found(SymmetricEigen.factor(b)) == found(SymmetricEigen.factor(a))
+    assert found(Ldlt.factor(b)) == found(Ldlt.factor(a))
+  })
+}
+
+@test
+fn a_matrix_with_a_value_that_is_not_finite_has_no_factors() {
+  [0.0 / 0.0, 1.0 / 0.0].each(|x| {
+    a = Matrix.from_rows([[1.0, 0.0], [x, 1.0]])
+    assert SymmetricEigen.factor(a) == None
+    assert Svd.factor(a) == None
+  })
+}
+
+@test
+fn singular_values_of_a_known_matrix() {
+  s = found(Svd.factor(Matrix.from_rows([[3.0, 0.0], [4.0, 5.0]])))
+  # The squares are 45 and 5.
+  expected = Vector.from_list([Real.sqrt(45.0), Real.sqrt(5.0)])
+  assert largest(as_column(s.values().sub(expected))) < 1.0e-14
+}
+
+# Whether the factors give `a` back.
+fn are_singular_vectors(a: Matrix[Float], slack: Float) -> Bool {
+  s = found(Svd.factor(a))
+  u = s.left()
+  v = s.right()
+  values = s.values()
+  are_right = is_orthogonal(u) && is_orthogonal(v) && values.to_list().all(|x| x >= 0.0)
+  are_right && is_near(u.mul(diagonal(values)).mul(v.transpose()), a, slack)
+}
+
+@test
+fn singular_vectors_give_the_matrix_back() {
+  sizes().append([(3, 5), (4, 17)]).each(|(rows, columns)| {
+    a = scattered(rows, columns, 14)
+    assert are_singular_vectors(a, 1.0e-13)
+    assert are_singular_vectors(of_rank(1, rows, columns, 15), 1.0e-13)
+    assert are_singular_vectors(a.scale(0.0), 0.0)
+    # The columns differ much in size.
+    b = Matrix.tabulate(rows, columns, |i, j| {
+      a.get(i, j).or(0.0) * [1.0, 1.0e-9, 1.0e-90, 0.0].get(j % 4).or(1.0)
+    })
+    assert are_singular_vectors(b, 1.0e-13)
+  })
+}
+
+@test
+fn singular_values_count_the_rank() {
+  a = of_rank(4, 9, 7, 16)
+  assert found(Svd.factor(a)).rank() == 4
+  assert found(Svd.factor(a.transpose())).rank() == 4
+  assert found(Svd.factor(a.scale(1.0e200))).rank() == 4
+}
+
+@test
+fn factors_of_empty_matrices() {
+  wide: Matrix[Float] = Matrix.zeros(0, 3)
+  tall: Matrix[Float] = Matrix.zeros(3, 0)
+  none: Vector[Float] = Vector.zeros(0)
+  assert PivotedQr.factor(wide).solve(none).to_list() == [0.0, 0.0, 0.0]
+  assert PivotedQr.factor(tall).solve(Vector.zeros(3)) == none
+  assert found(Svd.factor(wide)).solve(none).to_list() == [0.0, 0.0, 0.0]
+  assert found(Svd.factor(tall)).values() == none
+  empty: Matrix[Float] = Matrix.zeros(0, 0)
+  assert found(Ldlt.factor(empty)).solve(none) == none
+  assert found(SymmetricEigen.factor(empty)).values() == none
+}

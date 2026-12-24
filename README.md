@@ -1,12 +1,12 @@
 # emath
 
-[Emela](https://github.com/emela-lang/emela) の数学ライブラリです。線形代数、疎行列、リー群、自動微分を、Emela だけで書きます。
+[Emela](https://github.com/emela-lang/emela) の汎用の数学ライブラリです。C++ の Eigen の代わりになることを目指し、線形代数、疎行列、リー群、自動微分を、Emela だけで書きます。
 
 まだ作り始めたところです。作るものと順番は [SPEC.md](SPEC.md) にあります。
 
 | Pome | 中身 | 状態 |
 |---|---|---|
-| `linalg` | ベクトル、行列、Cholesky 分解、QR 分解 | 作成中 |
+| `linalg` | ベクトル、行列、分解（LU、Cholesky、LDLT、QR、固有値、特異値） | 作成中 |
 | `autodiff` | 微分を運ぶ数 | 作成中 |
 | `lie` | 平面の回転 `So2` と姿勢 `Se2`、空間の回転 `So3` と姿勢 `Se3` | 作成中 |
 | [`sparse`](sparse/README.md) | 対称な疎行列と、その連立方程式。少しずつ増えるものも解ける | 作成中 |
@@ -17,7 +17,7 @@
 
 ## 試す
 
-まだ版を出していないので、`Nyanziba/x` を隣に `emela-x` という名前で clone し、`feat/math` ブランチにしておきます。
+まだ版を出していないので、[Nyanziba/x](https://github.com/Nyanziba/x) を、このリポジトリの隣に `emela-x` という名前で clone しておきます。
 
 ```sh
 cd lie

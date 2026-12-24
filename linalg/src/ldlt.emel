@@ -1,0 +1,187 @@
+# The factorization `P * A * transpose(P) = L * D * transpose(L)` of a symmetric matrix that is
+# positive or negative semidefinite, where `D` is diagonal: for a system of equations whose matrix
+# may be singular, such as a covariance in which one value follows from the others.
+#
+# ```emela
+# import Linalg.Ldlt
+# import Linalg.Matrix.{Matrix}
+# import Linalg.Vector.{Vector}
+#
+# fn solve(a: Matrix[Float], b: Vector[Float]) -> Option[Vector[Float]] {
+#   Ldlt.factor(a).map(|f| f.solve(b))
+# }
+# ```
+#
+# Each step takes the largest element that is left on the diagonal. In a semidefinite matrix no
+# element is larger than the largest one on the diagonal, so what is left is as good as 0 once that
+# one is as small as the rounding.
+
+import Math.Numeric.{Num, Real}
+import Matrix.{Matrix}
+import Std.Array
+import Std.Array.{Array}
+import Vector.{Vector}
+import Kernel
+import Matrix
+import Scaling
+import Vector
+
+## The factors of a matrix. `unit` is `L`, `pivots` the diagonal of `D`, of which only the first
+## `independent` elements are not 0, and row `i` of `P * A` is row `origins[i]` of `A`.
+pub opaque type Ldlt[T](unit: Matrix[T], pivots: Array[T], origins: Array[Int], independent: Int)
+  derive Eq, Show
+
+# Row `origin` of `A`. `left` holds its elements of `L` so far, the last one first. `rest` is what is
+# left of the row, whose elements keep the places that they have in `A`.
+type Row[T](origin: Int, left: List[T], rest: Array[T])
+
+## Factors `a`. Reads only the diagonal and the elements below it. `None` if nothing is left on the
+## diagonal while something is left beside it, so that `a` is not semidefinite, or if a value that is
+## not a number turns up. For a matrix that is not semidefinite there may be factors too, but they are
+## not accurate. A defect if `a` is not square.
+pub fn factor[T: Real](a: Matrix[T]) -> Option[Ldlt[T]] {
+  (n, columns) = a.size()
+  if n != columns {
+    panic("Ldlt.factor was given a matrix of #{n} by #{columns}")
+  }
+  values = Kernel.mirrored(a.to_array(), n)
+  start = List.range(0, n).map(
+    |i| Row(origin: i, left: [], rest: Array.slice(values, i * n, (i + 1) * n)),
+  )
+  loop go(rows: start, done: [], pivots: [], least: Num.zero()) {
+    rows match {
+      [] -> Some(finish(n, done.reverse(), pivots.reverse()))
+      [first, ..more] -> {
+        best = more.fold(first, larger)
+        d = pivot_of(best)
+        # The first pivot is the largest one, and says what is negligible.
+        least = if pivots.is_empty() {
+          Scaling.negligible(Scaling.absolute(d), n)
+        } else {
+          least
+        }
+        if Scaling.is_nan(d) {
+          None
+        } else if Scaling.is_at_most(d, least) {
+          if is_nothing(rows, least) {
+            Some(finish(n, done.reverse().append(rows), pivots.reverse()))
+          } else {
+            None
+          }
+        } else {
+          others = rows.filter(|r: Row[T]| r.origin != best.origin).map(|r| eliminate(r, best, d))
+          go(others, [best, ..done], [d, ..pivots], least)
+        }
+      }
+    }
+  }
+}
+
+fn pivot_of[T](row: Row[T]) -> T {
+  Kernel.at(row.rest, row.origin)
+}
+
+# The row with the larger element on the diagonal, or with one that is not a number.
+fn larger[T: Real](a: Row[T], b: Row[T]) -> Row[T] {
+  x = Scaling.absolute(pivot_of(a))
+  y = Scaling.absolute(pivot_of(b))
+  if x.less_than(y) || Scaling.is_nan(y) && !Scaling.is_nan(x) { b } else { a }
+}
+
+# Takes the multiple of the pivot row from `row` that makes its element below the pivot 0.
+fn eliminate[T: Real](row: Row[T], best: Row[T], d: T) -> Row[T] {
+  x = row.rest
+  y = best.rest
+  multiplier = Kernel.at(x, best.origin).div(d)
+  rest = Array.from_list(
+    List.range(0, Array.size(x)).map(|j| Kernel.at(x, j).sub(multiplier.mul(Kernel.at(y, j)))),
+  )
+  Row(origin: row.origin, left: [multiplier, ..row.left], rest:)
+}
+
+# Whether all elements that are left are at most `least`.
+fn is_nothing[T: Real](rows: List[Row[T]], least: T) -> Bool {
+  rows.all(|r: Row[T]| rows.all(|c: Row[T]| Scaling.is_at_most(Kernel.at(r.rest, c.origin), least)))
+}
+
+fn finish[T: Real](n: Int, rows: List[Row[T]], pivots: List[T]) -> Ldlt[T] {
+  zero: T = Num.zero()
+  one: T = Num.one()
+  numbered = List.range(0, n).zip(rows)
+  unit = Array.concat(
+    numbered.map(|(i, r)| {
+      x = Array.from_list(r.left.reverse())
+      known = Array.size(x)
+      Array.from_list(
+        List.range(0, n).map(
+          |j| if j < known { Kernel.at(x, j) } else if j == i { one } else { zero },
+        ),
+      )
+    }),
+  )
+  independent = pivots.length()
+  Ldlt(
+    unit: Matrix.from_array(n, n, unit),
+    pivots: Array.append(Array.from_list(pivots), Kernel.filled(zero, n - independent)),
+    origins: Array.from_list(rows.map(|r| r.origin)),
+    independent:,
+  )
+}
+
+## The rank of `A` as far as the rounding can tell: the number of elements of `D` that are not 0.
+pub fn rank[T](f: Ldlt[T]) -> Int {
+  f.independent
+}
+
+## `L`, with 1 on the diagonal and 0 above it.
+pub fn lower[T](f: Ldlt[T]) -> Matrix[T] {
+  f.unit
+}
+
+## The diagonal of `D`.
+pub fn diagonal[T](f: Ldlt[T]) -> Vector[T] {
+  Vector.from_array(f.pivots)
+}
+
+## The rows of `A` in the order of the rows of `P * A`.
+pub fn order[T](f: Ldlt[T]) -> List[Int] {
+  Array.to_list(f.origins)
+}
+
+## Whether `A` is positive semidefinite as far as the rounding can tell.
+pub fn is_positive[T: Real](f: Ldlt[T]) -> Bool {
+  Array.to_list(f.pivots).all(|d| !d.less_than(Num.zero()))
+}
+
+## Whether `A` is negative semidefinite as far as the rounding can tell.
+pub fn is_negative[T: Real](f: Ldlt[T]) -> Bool {
+  Array.to_list(f.pivots).all(|d| !Real.less_than(Num.zero(), d))
+}
+
+## A solution `x` of `A * x = b`. For a singular `A` there may be none, and `x` is then the solution
+## for another `b`; if there is one, there are many, and `x` is 0 where the choice is free. A defect
+## if `b` does not have the size of `A`.
+pub fn solve[T: Real](f: Ldlt[T], b: Vector[T]) -> Vector[T] {
+  (n, _) = f.unit.size()
+  if b.size() != n {
+    panic("Ldlt.solve was given #{n} by #{n} and a vector of #{b.size()}")
+  }
+  values = b.to_array()
+  origins = f.origins
+  pivots = f.pivots
+  zero: T = Num.zero()
+  ordered = Array.from_list(List.range(0, n).map(|i| Kernel.at(values, Kernel.at(origins, i))))
+  y = Kernel.solve_lower(f.unit.to_array(), n, ordered, True)
+  z = Array.from_list(
+    List.range(0, n).map(
+      |i| if i < f.independent { Kernel.at(y, i).div(Kernel.at(pivots, i)) } else { zero },
+    ),
+  )
+  x = Kernel.solve_upper(f.unit.transpose().to_array(), n, z)
+  Vector.from_array(Kernel.put_back(origins, x))
+}
+
+## The determinant of `A`.
+pub fn determinant[T: Num](f: Ldlt[T]) -> T {
+  Array.fold(f.pivots, Num.one(), |acc: T, d| acc.mul(d))
+}

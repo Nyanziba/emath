@@ -1,0 +1,101 @@
+# Sizes that do not fit are a mistake of the caller.
+
+import Cholesky
+import Ldlt
+import Lu
+import Matrix
+import Matrix.{Matrix}
+import PivotedQr
+import Qr
+import Std.Array
+import Std.Cause
+import Std.Exit
+import Std.Exit.{Failure, Success}
+import Svd
+import SymmetricEigen
+import Vector
+import Vector.{Vector}
+
+# The message of the defect in `f`, or nothing.
+fn defect[A](f: fn() -> A fails {} uses {}) -> String {
+  Exit.attempt(f) match {
+    Success(_) -> ""
+    Failure(c) -> Cause.to_string(c)
+  }
+}
+
+fn wide() -> Matrix[Float] {
+  Matrix.from_rows([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+}
+
+fn unit() -> Matrix[Float] {
+  Matrix.identity(2)
+}
+
+fn three() -> Vector[Float] {
+  Vector.from_list([1.0, 2.0, 3.0])
+}
+
+fn found[T](factors: Option[T]) -> T {
+  factors match {
+    Some(f) -> f
+    None    -> panic("there are no factors")
+  }
+}
+
+@test
+fn factorizations_refuse_a_matrix_of_another_shape() {
+  shape = "was given a matrix of 2 by 3"
+  assert defect(|| Cholesky.factor(wide())) == "defect: Cholesky.factor #{shape}"
+  assert defect(|| Ldlt.factor(wide())) == "defect: Ldlt.factor #{shape}"
+  assert defect(|| Lu.factor(wide())) == "defect: Lu.factor #{shape}"
+  assert defect(|| Qr.factor(wide())) == "defect: Qr.factor #{shape}"
+  assert defect(|| SymmetricEigen.factor(wide())) == "defect: SymmetricEigen.factor #{shape}"
+}
+
+@test
+fn solutions_refuse_a_right_side_of_another_size() {
+  size = "was given 2 by 2 and a vector of 3"
+  b = three()
+  assert defect(|| found(Cholesky.factor(unit())).solve(b)) == "defect: Cholesky.solve #{size}"
+  assert defect(|| found(Ldlt.factor(unit())).solve(b)) == "defect: Ldlt.solve #{size}"
+  assert defect(|| Lu.factor(unit()).solve(b)) == "defect: Lu.solve #{size}"
+  assert defect(|| Qr.factor(unit()).solve(b)) == "defect: Qr.solve #{size}"
+  assert defect(|| Qr.factor(unit()).solve_transposed(b)) == "defect: Qr.solve_transposed #{size}"
+  assert defect(|| PivotedQr.factor(unit()).solve(b)) == "defect: PivotedQr.solve #{size}"
+  assert defect(|| found(Svd.factor(unit())).solve(b)) == "defect: Svd.solve #{size}"
+  assert defect(|| unit().solve_lower(b)) == "defect: Matrix.solve_lower #{size}"
+  assert defect(|| unit().solve_unit_lower(b)) == "defect: Matrix.solve_unit_lower #{size}"
+  assert defect(|| unit().solve_upper(b)) == "defect: Matrix.solve_upper #{size}"
+  assert defect(|| unit().solve_transposed_upper(b))
+    == "defect: Matrix.solve_transposed_upper #{size}"
+}
+
+@test
+fn operations_refuse_sizes_that_do_not_fit() {
+  sizes = "was given matrices of 2 by 3 and 2 by 2"
+  assert defect(|| wide().add(unit())) == "defect: Matrix.add #{sizes}"
+  assert defect(|| wide().sub(unit())) == "defect: Matrix.sub #{sizes}"
+  assert defect(|| wide().mul(unit())) == "defect: Matrix.mul #{sizes}"
+  assert defect(|| wide().vstack(unit())) == "defect: Matrix.vstack #{sizes}"
+  assert defect(|| wide().hstack(Matrix.identity(3)))
+    == "defect: Matrix.hstack was given matrices of 2 by 3 and 3 by 3"
+  assert defect(|| wide().trace()) == "defect: Matrix.trace was given a matrix of 2 by 3"
+  assert defect(|| unit().mul_vec(three()))
+    == "defect: Matrix.mul_vec was given 2 by 2 and a vector of 3"
+  assert defect(|| three().dot(Vector.zeros(2)))
+    == "defect: Vector.dot was given vectors of the sizes 3 and 2"
+}
+
+@test
+fn matrices_refuse_elements_that_do_not_fill_them() {
+  assert defect(|| Matrix.from_rows([[1, 2], [3]]))
+    == "defect: Matrix.from_rows was given rows of the sizes 2 and 1"
+  assert defect(|| Matrix.from_array(2, 2, Array.from_list([1, 2, 3])))
+    == "defect: Matrix.from_array was given 2 by 2 and 3 elements"
+  assert defect(|| Matrix.from_array(-1, -1, Array.from_list([1])))
+    == "defect: Matrix.from_array was given -1 by -1 and 1 elements"
+  assert defect(|| Matrix.tabulate(-1, 2, |i, j| i + j))
+    == "defect: Matrix.tabulate was given the size -1 by 2"
+  assert defect(|| Vector.tabulate(-1, |i| i)) == "defect: Vector.tabulate was given the size -1"
+}

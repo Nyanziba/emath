@@ -1,0 +1,101 @@
+# The factorizations with numbers that carry a derivative.
+
+import Autodiff.Dual
+import Autodiff.Dual.{Dual}
+import Cholesky
+import Ldlt
+import Lu
+import Matrix
+import Matrix.{Matrix}
+import PivotedQr
+import Qr
+import Svd
+import SymmetricEigen
+import Vector
+import Vector.{Vector}
+
+# A matrix and a right side that change with one variable.
+fn moving(a: Matrix[Float], change: Matrix[Float]) -> Matrix[Dual[Float]] {
+  (rows, columns) = a.size()
+  Matrix.tabulate(
+    rows,
+    columns,
+    |i, j| Dual(value: a.get(i, j).or(0.0), slope: change.get(i, j).or(0.0)),
+  )
+}
+
+fn values(v: Vector[Dual[Float]]) -> Vector[Float] {
+  Vector.tabulate(v.size(), |i| v.get(i).map(|x| x.value).or(0.0 / 0.0))
+}
+
+fn slopes(v: Vector[Dual[Float]]) -> Vector[Float] {
+  Vector.tabulate(v.size(), |i| v.get(i).map(|x| x.slope).or(0.0 / 0.0))
+}
+
+fn is_near(a: Vector[Float], b: Vector[Float]) -> Bool {
+  a.sub(b).norm() < 1.0e-13
+}
+
+fn found[T](factors: Option[T]) -> T {
+  factors match {
+    Some(f) -> f
+    None    -> panic("there are no factors")
+  }
+}
+
+# Symmetric and positive definite.
+fn full() -> Matrix[Float] {
+  Matrix.from_rows([[4.0, 1.0, 0.5], [1.0, 3.0, -1.0], [0.5, -1.0, 5.0]])
+}
+
+fn diagonal() -> Matrix[Float] {
+  Matrix.from_rows([[4.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 5.0]])
+}
+
+fn change() -> Matrix[Float] {
+  Matrix.from_rows([[1.0, 2.0, -1.0], [2.0, 0.5, 3.0], [-1.0, 3.0, -2.0]])
+}
+
+@test
+fn solutions_can_be_differentiated() {
+  b = Vector.from_list([1.0, -2.0, 3.0])
+  right = Vector.tabulate(3, |i| Dual.constant(b.get(i).or(0.0)))
+  [full(), diagonal()].each(|a| {
+    m = moving(a, change())
+    x = found(Lu.factor(a).solve(b))
+    # `A * x = b` gives `A * x1 = -A1 * x` for the derivatives `x1` and `A1`.
+    slope = found(Lu.factor(a).solve(change().mul_vec(x).neg()))
+    solutions = [
+      found(Lu.factor(m).solve(right)),
+      found(Cholesky.factor(m)).solve(right),
+      found(Ldlt.factor(m)).solve(right),
+      found(Qr.factor(m).solve(right)),
+      PivotedQr.factor(m).solve(right),
+    ]
+    solutions.each(|y| {
+      assert is_near(values(y), x)
+      assert is_near(slopes(y), slope)
+    })
+  })
+  # `Svd` too, but not for a diagonal matrix.
+  y = found(Svd.factor(moving(full(), change()))).solve(right)
+  x = found(Lu.factor(full()).solve(b))
+  assert is_near(slopes(y), found(Lu.factor(full()).solve(change().mul_vec(x).neg())))
+}
+
+@test
+fn eigenvalues_and_singular_values_can_be_differentiated() {
+  [full(), diagonal()].each(|a| {
+    e = found(SymmetricEigen.factor(a))
+    # The derivative of an eigenvalue is `transpose(v) * A1 * v` for its vector `v`.
+    slope = Vector.tabulate(3, |k| {
+      v = e.vectors().column(k).or(Vector.zeros(3))
+      v.dot(change().mul_vec(v))
+    })
+    m = moving(a, change())
+    assert is_near(slopes(found(SymmetricEigen.factor(m)).values()), slope)
+    # All eigenvalues are positive, so they are the singular values, which come from the largest.
+    reversed = Vector.from_list(slope.to_list().reverse())
+    assert is_near(slopes(found(Svd.factor(m)).values()), reversed)
+  })
+}
