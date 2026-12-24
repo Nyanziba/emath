@@ -1,0 +1,56 @@
+# Vectors of 6 components, as two vectors of 3.
+#
+# ```emela
+# import Linalg.Vec3.{Vec3}
+# import Linalg.Vec6.{Vec6}
+#
+# v = Vec6(head: Vec3(x: 1.0, y: 2.0, z: 2.0), tail: Vec3(x: 0.0, y: 0.0, z: 4.0))
+# v.norm() # 5.0
+# ```
+
+import Math.Numeric.{Num, Real}
+import Vec3.{Vec3}
+
+## A vector with the components of `head`, then those of `tail`.
+pub type Vec6[T](head: Vec3[T], tail: Vec3[T])
+  derive Eq, Show
+
+## The vector whose components are all 0.
+pub fn zero[T: Num]() -> Vec6[T] {
+  Vec6(head: Vec3.zero(), tail: Vec3.zero())
+}
+
+## `a + b`.
+pub fn add[T: Num](a: Vec6[T], b: Vec6[T]) -> Vec6[T] {
+  Vec6(head: a.head.add(b.head), tail: a.tail.add(b.tail))
+}
+
+## `a - b`.
+pub fn sub[T: Num](a: Vec6[T], b: Vec6[T]) -> Vec6[T] {
+  Vec6(head: a.head.sub(b.head), tail: a.tail.sub(b.tail))
+}
+
+## `-v`.
+pub fn neg[T: Real](v: Vec6[T]) -> Vec6[T] {
+  Vec6(head: v.head.neg(), tail: v.tail.neg())
+}
+
+## Each component times `k`.
+pub fn scale[T: Num](v: Vec6[T], k: T) -> Vec6[T] {
+  Vec6(head: v.head.scale(k), tail: v.tail.scale(k))
+}
+
+## The inner product.
+pub fn dot[T: Num](a: Vec6[T], b: Vec6[T]) -> T {
+  a.head.dot(b.head).add(a.tail.dot(b.tail))
+}
+
+## The square of the length.
+pub fn norm_squared[T: Num](v: Vec6[T]) -> T {
+  dot(v, v)
+}
+
+## The length. Infinity when the square of a component overflows.
+pub fn norm[T: Real](v: Vec6[T]) -> T {
+  Real.sqrt(norm_squared(v))
+}
