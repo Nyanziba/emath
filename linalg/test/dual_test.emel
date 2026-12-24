@@ -5,6 +5,7 @@ import Autodiff.Dual.{Dual}
 import Cholesky
 import Ldlt
 import Lu
+import Mat6
 import Matrix
 import Matrix.{Matrix}
 import PivotedQr
@@ -98,4 +99,13 @@ fn eigenvalues_and_singular_values_can_be_differentiated() {
     reversed = Vector.from_list(slope.to_list().reverse())
     assert is_near(slopes(found(Svd.factor(m)).values()), reversed)
   })
+}
+
+@test
+fn inverse_of_six_rows_can_be_differentiated() {
+  # The derivative of `1 / s` is `-1 / s^2`.
+  s = Dual(value: 2.0, slope: 1.0)
+  found = Mat6.identity().scale(s).inverse()
+  assert found.map(|i| i.m11.m22) == Some(Dual(value: 0.5, slope: -0.25))
+  assert found.map(|i| i.m10.m02) == Some(Dual(value: 0.0, slope: 0.0))
 }
