@@ -1,6 +1,7 @@
 import Element.{Element}
 import Elimination
 import Elimination.{Factored, Stuck}
+import Growing
 import Linalg.Mat3
 import Linalg.Mat3.{Mat3}
 import Linalg.Vec3
@@ -32,6 +33,23 @@ fn refuses_unknowns_that_are_not_there() {
   [[[0, 2]], [[0], [-1, 0]]].each(|cliques| {
     assert defect(|| Structure.analyze([1, 1], cliques)) == message
   })
+}
+
+@test
+fn refuses_unknowns_without_tiles() {
+  assert defect(|| Structure.analyze([1, 1, 0], [[0, 1], [1, 2]]))
+    == "defect: Structure.analyze was given the sizes [1, 1, 0]"
+  assert defect(|| Growing.empty().with_unknowns([1, 0]))
+    == "defect: Growing.with_unknowns was given the sizes [1, 0]"
+}
+
+@test
+fn refuses_what_a_growing_system_does_not_have() {
+  s = Growing.empty().with_unknowns([1])
+  assert defect(|| s.with_elements([([1], element(1, 1))]))
+    == "defect: Growing.with_elements was given an unknown that is not among the 1"
+  assert defect(|| s.with_elements([([0], element(1, 1))]).inverse_blocks([0]))
+    == "defect: Growing.inverse_blocks: the system is not solved yet"
 }
 
 @test

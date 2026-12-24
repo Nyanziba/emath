@@ -144,7 +144,7 @@ fn written[A](t: Array[Array[A]], first: Int, values: List[A]) -> Array[Array[A]
 
 ## Adds elements, each with the unknowns that it touches. No unknown may be listed twice in one. A
 ## defect if there is no such unknown. An element must have exactly the tiles and vectors of its
-## unknowns. Otherwise `solve` ends in a defect.
+## unknowns. Otherwise `solve` ends in a defect. An element without unknowns is never looked at.
 pub fn with_elements(s: Growing, added: List[(List[Int], Element)]) -> Growing {
   if added.any(|(members, _)| members.any(|u| u < 0 || u >= s.count)) {
     panic("Growing.with_elements was given an unknown that is not among the #{s.count}")

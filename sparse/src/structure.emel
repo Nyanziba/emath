@@ -64,8 +64,12 @@ pub fn turned(target: Int) -> Int {
 
 ## The structure for unknowns of `sizes` tiles, and elements that touch the unknowns listed in
 ## `cliques`. An element gives the lower triangle of its own matrix row after row, and its own
-## vector, with the tiles of its unknowns in the order listed. A defect if there is no such unknown.
+## vector, with the tiles of its unknowns in the order listed. A defect if there is no such unknown,
+## or if a size is less than 1.
 pub fn analyze(sizes: List[Int], cliques: List[List[Int]]) -> Structure {
+  if sizes.any(|size| size < 1) {
+    panic("Structure.analyze was given the sizes #{sizes}")
+  }
   count = sizes.length()
   if cliques.any(|clique| clique.any(|u| u < 0 || u >= count)) {
     panic("Structure.analyze was given an unknown that is not among the #{count}")
@@ -73,9 +77,10 @@ pub fn analyze(sizes: List[Int], cliques: List[List[Int]]) -> Structure {
   analyze_part(Array.from_list(sizes), cliques, [], [])
 }
 
-## The structure for a part of a system. In `cliques`, a number `-n` stands for an unknown of `n`
-## tiles that is not in the part. Its tiles are left out. The unknowns in each of `ties` are tied to
-## each other by something that is not an element. Those in `last` are eliminated after all others.
+## The structure for a part of a system. Each size must be at least 1. In `cliques`, a number `-n`
+## stands for an unknown of `n` tiles that is not in the part. Its tiles are left out. The unknowns in
+## each of `ties` are tied to each other by something that is not an element. Those in `last` are
+## eliminated after all others.
 pub fn analyze_part(
   sizes: Array[Int],
   cliques: List[List[Int]],

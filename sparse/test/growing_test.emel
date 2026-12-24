@@ -258,6 +258,22 @@ fn blocks_of_the_inverse_agree_with_the_dense_one() {
   )
 }
 
+@test
+fn blocks_of_the_inverse_after_a_change_at_any_place() {
+  # The change makes some fronts new and leaves others. What was a parent may be a root now.
+  s = solved(chain(40, 0.0), 0.0)
+  List.range(0, 40).each(|k| {
+    added = [([k], pull(1.0))]
+    changed = solved(s.with_elements(added), 0.0).inverse_blocks([0, k])
+    expected = solved(chain(40, 0.0).with_elements(added), 0.0).inverse_blocks([0, k])
+    changed.flatten().zip(expected.flatten()).each(|(a, b)| {
+      List.range(0, 9).each(|i| {
+        assert Float.abs(number(a, i / 3, i % 3) - number(b, i / 3, i % 3)) < 1.0e-12
+      })
+    })
+  })
+}
+
 fn number(m: Mat3[Float], i: Int, j: Int) -> Float {
   unit = |k: Int| if k == j { 1.0 } else { 0.0 }
   v = m.mul_vec(Vec3(x: unit(0), y: unit(1), z: unit(2)))
@@ -350,6 +366,9 @@ fn lists_what_moved_and_is_over_the_limit() {
   one = solved(Growing.empty().with_unknowns([1]).with_elements([([0], pull(1.0))]), 0.0)
   assert Growing.moved_over(one, 0.5) == [0]
   assert Growing.moved_over(one, 1.0) == []
+  # Both tiles of an unknown moved, and it is listed once.
+  two = solved(Growing.empty().with_unknowns([2]).with_elements([([0], block(2, 1.0, 1.0))]), 0.0)
+  assert Growing.moved_over(two, 0.5) == [0]
 }
 
 @test

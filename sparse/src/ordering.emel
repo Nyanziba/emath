@@ -19,10 +19,10 @@ import Std.Array.{Array}
 pub type Step(unknown: Int, neighbors: List[Int], weight: Int)
   derive Eq, Show
 
-## Eliminates the unknowns `0` to `sizes.size() - 1`, and those in `last` after all others. Each of
-## `cliques` lists unknowns that are tied to each other, none of them twice. Negative numbers in it
-## are skipped. Any other number that names no unknown is a defect. The last step comes first in the
-## result.
+## Eliminates the unknowns `0` to `sizes.size() - 1`, and those in `last` after all others. Each size
+## must be at least 1. Each of `cliques` lists unknowns that are tied to each other, none of them
+## twice. Negative numbers in it are skipped. Any other number that names no unknown is a defect. The
+## last step comes first in the result.
 pub fn minimum_degree(sizes: Array[Int], cliques: List[List[Int]], last: List[Int]) -> List[Step] {
   n = sizes.size()
   total = sizes.fold(0, |a, b| a + b)

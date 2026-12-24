@@ -35,4 +35,5 @@ fn joins_columns_with_nearly_the_same_rows() {
   assert joined(1, 12) == [1, 5, 6]
   # A front with 16 columns takes only what has the same rows.
   assert joined(12, 20) == [4, 16]
+  assert joined(19, 20) == [20]
 }
