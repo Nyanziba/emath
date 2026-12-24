@@ -6,7 +6,7 @@ import Vec6.{Vec6}
 import Vector
 
 # The rows of two blocks side by side.
-fn beside(a: Mat3[Int], b: Mat3[Int]) -> List[List[Int]] {
+fn beside[T](a: Mat3[T], b: Mat3[T]) -> List[List[T]] {
   [
     [a.m00, a.m01, a.m02, b.m00, b.m01, b.m02],
     [a.m10, a.m11, a.m12, b.m10, b.m11, b.m12],
@@ -14,7 +14,7 @@ fn beside(a: Mat3[Int], b: Mat3[Int]) -> List[List[Int]] {
   ]
 }
 
-fn dense(m: Mat6[Int]) -> Matrix[Int] {
+fn dense[T](m: Mat6[T]) -> Matrix[T] {
   Matrix.from_rows(beside(m.m00, m.m01).append(beside(m.m10, m.m11)))
 }
 
@@ -52,8 +52,10 @@ fn vectors_of_six_components() {
 fn matrices_of_six_rows() {
   a = a6()
   b = b6()
-  assert dense(Mat6.identity()) == Matrix.identity(6)
-  assert dense(Mat6.zero()) == Matrix.zeros(6, 6)
+  one: Mat6[Int] = Mat6.identity()
+  zero: Mat6[Int] = Mat6.zero()
+  assert dense(one) == Matrix.identity(6)
+  assert dense(zero) == Matrix.zeros(6, 6)
   assert dense(a.add(b)) == dense(a).add(dense(b))
   assert dense(a.sub(b)) == dense(a).sub(dense(b))
   assert dense(a.scale(-3)) == dense(a).scale(-3)
@@ -61,4 +63,48 @@ fn matrices_of_six_rows() {
   assert dense(a.transpose()) == dense(a).transpose()
   v = Vec6(head: Vec3(x: 1, y: -2, z: 3), tail: Vec3(x: 5, y: 0, z: -4))
   assert components(a.mul_vec(v)) == dense(a).mul_vec(Vector.from_list(components(v))).to_list()
+}
+
+fn floats(m: Mat3[Int]) -> Mat3[Float] {
+  row = |x: Int, y: Int, z: Int| Vec3(
+    x: Float.from_int(x),
+    y: Float.from_int(y),
+    z: Float.from_int(z),
+  )
+  Mat3.from_rows(row(m.m00, m.m01, m.m02), row(m.m10, m.m11, m.m12), row(m.m20, m.m21, m.m22))
+}
+
+@test
+fn inverses_of_six_rows() {
+  one = Mat3.identity()
+  zero = Mat3.zero()
+  a = floats(block(2))
+  # Rounding changes nothing here: the inverse of [I A; 0 I] is [I -A; 0 I].
+  sheared = Mat6(m00: one, m01: a, m10: zero, m11: one)
+  assert sheared.inverse() == Some(Mat6(m01: a.scale(-1.0), ..sheared))
+  # No row can stay in its place.
+  crossed = Mat6(m00: zero, m01: one.scale(2.0), m10: one.scale(4.0), m11: zero)
+  assert crossed.inverse()
+    == Some(Mat6(m00: zero, m01: one.scale(0.25), m10: one.scale(0.5), m11: zero))
+  # The covariance of a pose whose rotation hangs together with its position.
+  b = a.scale(0.1)
+  covariance = Mat6(m00: b.mul(b.transpose()).add(one), m01: b, m10: b.transpose(), m11: one)
+  information = Mat6(
+    m00: one,
+    m01: b.scale(-1.0),
+    m10: b.transpose().scale(-1.0),
+    m11: b.transpose().mul(b).add(one),
+  )
+  difference = covariance.inverse().map(|found| dense(found.sub(information)).norm())
+  assert difference.map(|d| d < 1.0e-14) == Some(True)
+}
+
+@test
+fn some_matrices_have_no_inverse() {
+  one: Mat3[Float] = Mat3.identity()
+  zero: Mat6[Float] = Mat6.zero()
+  assert zero.inverse() == None
+  # The upper half equals the lower half.
+  assert Mat6(m00: one, m01: one, m10: one, m11: one).inverse() == None
+  assert Mat6.identity().scale(0.0 / 0.0).inverse() == None
 }

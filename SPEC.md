@@ -71,7 +71,7 @@ C++ の Eigen の代わりに使える、汎用の数学ライブラリを作り
 | 接空間の並び | 並進、回転の順 | `geometry_msgs/PoseWithCovariance` |
 | 姿勢 `a_b` | `b` の座標を `a` の座標に変える。`frame_id` が `a`、`child_frame_id` が `b` | `geometry_msgs/TransformStamped` |
 
-共分散は、並びが同じでも座標系が違います。ここでは増分を右から掛けるので、共分散は子フレームで測ったものです。ROS の姿勢の共分散は、親フレームの軸に沿って表します。`Se2` と `Se3` の `covariance_in_parent` と `covariance_in_child` で変換します。
+共分散は、並びが同じでも座標系が違います。ここでは増分を右から掛けるので、共分散は子フレームで測ったものです。ROS の姿勢の共分散は、親フレームの軸に沿って表します。`Se2` と `Se3` の `covariance_in_parent` と `covariance_in_child` で変換します。因子に渡す情報行列は、子フレームの共分散の逆行列です（`Mat3.inverse`、`Mat6.inverse`）。
 
 ### trait を通すことの速さ
 
@@ -92,7 +92,7 @@ trait を通すことの速さは、3×3 の行列の積で確かめました（
 - `Vec`：`add`、`sub`、`neg`、`scale`、`dot`、`norm`、`norm_squared`、`normalized`（長さ 0 なら `None`）。`Vec3` は `cross`
 - `Mat`：`identity`、`add`、`sub`、`scale`、`mul`、`mul_vec`、`transpose`、`trace`、`determinant`、`inverse`（特異なら `None`）、`outer`
 
-`Se3` に要る 6 次元は、`Vec3` 2 つと `Mat3` 4 つの組（`Vec6`、`Mat6`）で表します。この 2 つは `normalized`、`trace`、`determinant`、`inverse`、`outer` をまだ持ちません。
+`Se3` に要る 6 次元は、`Vec3` 2 つと `Mat3` 4 つの組（`Vec6`、`Mat6`）で表します。`Mat6` の `inverse` は、4.3 の LU 分解で求めます。`normalized`、`trace`、`determinant`、`outer` はまだありません。
 
 ### 4.2 大きさを選べる型
 

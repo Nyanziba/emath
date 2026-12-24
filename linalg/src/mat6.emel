@@ -9,9 +9,13 @@
 # m.transpose()
 # ```
 
+import Lu
 import Mat3.{Mat3}
-import Math.Numeric.{Num}
+import Math.Numeric.{Num, Real}
+import Matrix.{Matrix}
 import Vec6.{Vec6}
+import Kernel
+import Matrix
 
 ## A matrix. The field `mij` is the block of block row `i` and block column `j`, both 0-based. Its
 ## first element is at row `3 * i` and column `3 * j`.
@@ -73,4 +77,45 @@ pub fn transpose[T](m: Mat6[T]) -> Mat6[T] {
     m10: m.m01.transpose(),
     m11: m.m11.transpose(),
   )
+}
+
+## The inverse, by way of the LU factorization with pivoting. `None` if a pivot is 0 or not a number.
+## This does not find every singular matrix: rounding often leaves a small number in place of the 0,
+## and the elements of the inverse are then very large.
+##
+## The inverse of a covariance is the information matrix, and the other way around.
+pub fn inverse[T: Real](m: Mat6[T]) -> Option[Mat6[T]] {
+  Lu.factor(to_dense(m)).inverse().map(|i| from_dense(i))
+}
+
+fn to_dense[T](m: Mat6[T]) -> Matrix[T] {
+  Matrix.from_rows(beside(m.m00, m.m01).append(beside(m.m10, m.m11)))
+}
+
+# The three rows of two blocks side by side.
+fn beside[T](a: Mat3[T], b: Mat3[T]) -> List[List[T]] {
+  [
+    [a.m00, a.m01, a.m02, b.m00, b.m01, b.m02],
+    [a.m10, a.m11, a.m12, b.m10, b.m11, b.m12],
+    [a.m20, a.m21, a.m22, b.m20, b.m21, b.m22],
+  ]
+}
+
+fn from_dense[T](m: Matrix[T]) -> Mat6[T] {
+  values = m.to_array()
+  block = |row: Int, column: Int| {
+    at = |i: Int, j: Int| Kernel.at(values, 6 * (row + i) + column + j)
+    Mat3(
+      m00: at(0, 0),
+      m01: at(0, 1),
+      m02: at(0, 2),
+      m10: at(1, 0),
+      m11: at(1, 1),
+      m12: at(1, 2),
+      m20: at(2, 0),
+      m21: at(2, 1),
+      m22: at(2, 2),
+    )
+  }
+  Mat6(m00: block(0, 0), m01: block(0, 3), m10: block(3, 0), m11: block(3, 3))
 }
