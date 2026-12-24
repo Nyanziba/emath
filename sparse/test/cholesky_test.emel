@@ -117,3 +117,19 @@ fn solves_with_one_unknown_tied_to_all_others() {
   ones = Vector.from_list(List.range(0, n).map(|_| 1.0))
   assert largest(solution(a, a.mul_vec(ones)).sub(ones)) < 1.0e-9
 }
+
+@test
+fn refuses_two_rows_that_are_the_same() {
+  # The rows `i` and `i + 3`, for each place in a tile. For this `x`, the rounding error of what is
+  # left of the second one is over 0.
+  x = 5.0e6
+  List.range(0, 3).each(|i| {
+    rest = List.range(0, 6).filter(|j| j % 3 != i).map(|j| (j, j, 1.0))
+    refused = |rows: List[(Int, Int, Float)]| {
+      Cholesky.factor(Symmetric.from_triplets(6, rows.append(rest))).is_none()
+    }
+    assert refused([(i, i, x), (i + 3, i, x), (i + 3, i + 3, x)])
+    # A row of zeros.
+    assert refused([(i, i, x)])
+  })
+}

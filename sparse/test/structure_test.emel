@@ -1,25 +1,38 @@
+import Std.Array
 import Structure
-import Structure.{Inside, Outside, Part}
+import Structure.{NOWHERE}
 
 @test
 fn eliminates_the_last_ones_last() {
   # A chain. Without the order asked for, one of its ends would be the first.
-  links = List.range(0, 9).map(|i| [Inside(i), Inside(i + 1)])
-  sizes = List.range(0, 10).map(|i| 1 + i % 2)
+  links = List.range(0, 9).map(|i| [i, i + 1])
+  sizes = Array.from_list(List.range(0, 10).map(|i| 1 + i % 2))
   s = Structure.analyze_part(sizes, links, [], [9, 0])
+  places = Structure.places(s)
   # The unknowns 0 and 9 have the tiles 0, 13 and 14.
-  assert s.places.length() == 15
-  ends = [s.places.get(0), s.places.get(13), s.places.get(14)].filter_map(|p| p)
+  assert places.length() == 15
+  ends = [places.get(0), places.get(13), places.get(14)].filter_map(|p| p)
   assert ends.sort() == [12, 13, 14]
 }
 
 @test
 fn leaves_out_what_is_not_in_the_part() {
-  # The element has the tiles 00, 10, 11, .., of which only 33 is in the part.
-  s = Structure.analyze_part([1], [[Outside(1), Outside(2), Inside(0)]], [], [])
-  parts = s.fronts.flat_map(
-    |f| f.pivots.flat_map(|p| p.cells.flat_map(|c| c.parts).append(p.loads)),
-  )
-  assert parts
-    == [Part(element: 0, index: 9, turned: False), Part(element: 0, index: 3, turned: False)]
+  # The element has unknowns of 1, 2 and 1 tiles, and only the last one is in the part. So of its
+  # tiles 00, 10, 11, .. only 33 is.
+  s = Structure.analyze_part(Array.from_list([1]), [[-1, -2, 0]], [], [])
+  assert s.vectors.to_list() == [NOWHERE, NOWHERE, NOWHERE, 0]
+  assert s.targets.to_list() == List.range(0, 9).map(|_| NOWHERE).append([0])
+}
+
+@test
+fn joins_columns_with_nearly_the_same_rows() {
+  # The numbers of columns in the fronts, when each unknown is tied to the `width` next ones.
+  joined = |width: Int, count: Int| {
+    cliques = List.range(width, count).map(|i| List.range(i - width, i + 1))
+    Structure.analyze(List.range(0, count).map(|_| 1), cliques).fronts.map(|f| f.pivots)
+  }
+  # A column joins a front as long as at most 4 tiles are missing from it.
+  assert joined(1, 12) == [1, 5, 6]
+  # A front with 16 columns takes only what has the same rows.
+  assert joined(12, 20) == [4, 16]
 }
