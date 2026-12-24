@@ -1,0 +1,180 @@
+# Rotations of space, SO(3).
+#
+# ```emela
+# import Lie.So3
+# import Linalg.Vec3.{Vec3}
+#
+# quarter = So3.exp(Vec3(x: 0.0, y: 0.0, z: 1.5707963267948966))
+# quarter.act(Vec3(x: 1.0, y: 0.0, z: 0.0)) # about (0, 1, 0)
+# ```
+#
+# A rotation is held as a unit quaternion. Its components are in the order x, y, z, w, as in
+# `geometry_msgs/Quaternion` of ROS.
+#
+# The tangent space is the rotation vector. Its direction is the axis, around which it turns by the
+# right-hand rule (ROS REP 103), and its length is the angle in radians. A change is applied on the
+# right, `x.compose(exp(delta))`, so `delta` is measured in the child frame.
+
+import Coefficient
+import Linalg.Mat3.{Mat3}
+import Linalg.Scaling
+import Linalg.Vec3.{Vec3}
+import Math.Numeric.{Num, Real}
+
+## A rotation. It holds a quaternion whose length is 1. The quaternions `q` and `-q` are the same
+## rotation, but `==` tells them apart.
+pub opaque type So3[T](x: T, y: T, z: T, w: T)
+  derive Eq, Show
+
+## The rotation that moves nothing.
+pub fn identity[T: Num]() -> So3[T] {
+  So3(x: Num.zero(), y: Num.zero(), z: Num.zero(), w: Num.one())
+}
+
+## The rotation of a quaternion, whose length does not matter. `None` if the length is 0 or a
+## component is not finite.
+pub fn from_quaternion[T: Real](x: T, y: T, z: T, w: T) -> Option[So3[T]] {
+  q = So3(x:, y:, z:, w:)
+  if Scaling.in_range(length_squared(q)) {
+    Some(over_length(q))
+  } else {
+    scaled = over(q, Scaling.largest([x, y, z, w]))
+    if Scaling.in_range(length_squared(scaled)) { Some(over_length(scaled)) } else { None }
+  }
+}
+
+fn length_squared[T: Num](q: So3[T]) -> T {
+  vector(q).norm_squared().add(q.w.mul(q.w))
+}
+
+fn over_length[T: Real](q: So3[T]) -> So3[T] {
+  over(q, Real.sqrt(length_squared(q)))
+}
+
+fn over[T: Real](q: So3[T], k: T) -> So3[T] {
+  So3(x: q.x.div(k), y: q.y.div(k), z: q.z.div(k), w: q.w.div(k))
+}
+
+fn vector[T](q: So3[T]) -> Vec3[T] {
+  Vec3(x: q.x, y: q.y, z: q.z)
+}
+
+## The components x, y, z and w of the quaternion.
+pub fn to_quaternion[T](r: So3[T]) -> (T, T, T, T) {
+  (r.x, r.y, r.z, r.w)
+}
+
+## The rotation around the direction of `v` by the length of `v`. NaN when the square of the length
+## overflows.
+pub fn exp[T: Real](v: Vec3[T]) -> So3[T] {
+  # The square of half the angle.
+  h = v.norm_squared().mul(Real.from_float(0.25))
+  u = v.scale(Coefficient.sinc_of_square(h).mul(Real.from_float(0.5)))
+  So3(x: u.x, y: u.y, z: u.z, w: Coefficient.cos_of_square(h))
+}
+
+## The rotation vector of `r`, whose length is at most `π` but for rounding.
+pub fn log[T: Real](r: So3[T]) -> Vec3[T] {
+  v = vector(r)
+  s = v.norm_squared()
+  # Of the quaternions `r` and `-r`, the one whose `w` is not negative turns the short way.
+  k = if r.w.less_than(Num.zero()) {
+    Coefficient.arc_over_sine(s, r.w.neg()).neg()
+  } else {
+    Coefficient.arc_over_sine(s, r.w)
+  }
+  v.scale(k.add(k))
+}
+
+## The rotation by `b`, then by `a`: the product of the quaternions. Its `w` may be negative.
+pub fn compose[T: Real](a: So3[T], b: So3[T]) -> So3[T] {
+  u = vector(a)
+  v = vector(b)
+  renormalized(u.cross(v).add(v.scale(a.w)).add(u.scale(b.w)), a.w.mul(b.w).sub(u.dot(v)))
+}
+
+# One step of Newton's method for the inverse of the length, as in `So2`.
+fn renormalized[T: Real](v: Vec3[T], w: T) -> So3[T] {
+  three: T = Real.from_int(3)
+  k = three.sub(v.norm_squared().add(w.mul(w))).mul(Real.from_float(0.5))
+  So3(x: v.x.mul(k), y: v.y.mul(k), z: v.z.mul(k), w: w.mul(k))
+}
+
+## The rotation that undoes `r`.
+pub fn inverse[T: Real](r: So3[T]) -> So3[T] {
+  So3(x: r.x.neg(), y: r.y.neg(), z: r.z.neg(), w: r.w)
+}
+
+## The rotation from `a` to `b`: `a.inverse().compose(b)`.
+pub fn between[T: Real](a: So3[T], b: So3[T]) -> So3[T] {
+  compose(inverse(a), b)
+}
+
+## The vector `v` rotated.
+pub fn act[T: Num](r: So3[T], v: Vec3[T]) -> Vec3[T] {
+  # `v + 2 * w * (u x v) + 2 * u x (u x v)`, where `u` is the vector of x, y and z.
+  u = vector(r)
+  c = u.cross(v)
+  twice = c.add(c)
+  v.add(twice.scale(r.w)).add(u.cross(twice))
+}
+
+## The rotation as a matrix.
+pub fn to_matrix[T: Num](r: So3[T]) -> Mat3[T] {
+  one: T = Num.one()
+  polynomial(vector(r), r.w.add(r.w), one.add(one))
+}
+
+# `I + a * S + b * S * S`, where `S` is the matrix that takes `u` to `v.cross(u)`.
+fn polynomial[T: Num](v: Vec3[T], a: T, b: T) -> Mat3[T] {
+  one: T = Num.one()
+  p = v.scale(a)
+  q = v.scale(b)
+  xx = q.x.mul(v.x)
+  yy = q.y.mul(v.y)
+  zz = q.z.mul(v.z)
+  xy = q.x.mul(v.y)
+  xz = q.x.mul(v.z)
+  yz = q.y.mul(v.z)
+  Mat3(
+    m00: one.sub(yy.add(zz)),
+    m01: xy.sub(p.z),
+    m02: xz.add(p.y),
+    m10: xy.add(p.z),
+    m11: one.sub(xx.add(zz)),
+    m12: yz.sub(p.x),
+    m20: xz.sub(p.y),
+    m21: yz.add(p.x),
+    m22: one.sub(xx.add(yy)),
+  )
+}
+
+## `r` turned further by `delta`: `r.compose(exp(delta))`.
+pub fn retract[T: Real](r: So3[T], delta: Vec3[T]) -> So3[T] {
+  compose(r, exp(delta))
+}
+
+## The change from `a` to `b`: `log(a.between(b))`. `a.retract(a.local(b))` is the rotation `b`.
+pub fn local[T: Real](a: So3[T], b: So3[T]) -> Vec3[T] {
+  log(between(a, b))
+}
+
+## The matrix that takes a change on the right of `r` to the same change on its left:
+## `r.compose(exp(d))` is `exp(adjoint(r) * d).compose(r)`. It is `to_matrix(r)`.
+pub fn adjoint[T: Num](r: So3[T]) -> Mat3[T] {
+  to_matrix(r)
+}
+
+## The derivative of `exp` at `v`: for a small `d`, `exp(v + d)` is about
+## `exp(v).compose(exp(right_jacobian(v) * d))`.
+pub fn right_jacobian[T: Real](v: Vec3[T]) -> Mat3[T] {
+  s = v.norm_squared()
+  polynomial(v, Coefficient.cosine_defect_of_square(s).neg(), Coefficient.sine_defect_of_square(s))
+}
+
+## The inverse of `right_jacobian(v)`, the derivative of `log`. The length of `v` must be less than
+## `2π`, where the inverse exists.
+pub fn right_jacobian_inverse[T: Real](v: Vec3[T]) -> Mat3[T] {
+  k = Coefficient.cotangent_defect_of_square(v.norm_squared())
+  polynomial(v, Real.from_float(0.5), k)
+}

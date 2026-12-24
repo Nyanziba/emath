@@ -1,0 +1,106 @@
+# The coefficients that switch between a series and another formula, against values from mpmath.
+
+import Autodiff.Dual
+import Autodiff.Dual.{Dual}
+import Coefficient
+import Math.Numeric.{Num, Real}
+
+# The arguments at which `f` is wrong. A row holds an argument, and the value and the derivative of
+# `f` there. The tolerance is relative.
+fn wrong(
+  f: fn(Dual[Float]) -> Dual[Float],
+  tolerance: Float,
+  rows: List[(Float, Float, Float)],
+) -> List[Float] {
+  is_right = |found: Float, expected: Float| {
+    Float.abs(found - expected) <= tolerance * Float.abs(expected)
+  }
+  rows.filter(|(s, value, slope)| {
+    y = f(Dual.variable(s))
+    !(is_right(y.value, value) && is_right(y.slope, slope))
+  }).map(|(s, _, _)| s)
+}
+
+@test
+fn sinc_and_its_derivative() {
+  rows = [
+    (0.0, 1.0, -0.16666666666666666),
+    (0.1, 0.9834164685292911, -0.16500594137054111),
+    (0.3, 0.9507446651178117, -0.16171994148846336),
+    (0.6, 0.9029574980594192, -0.1568785875876617),
+    (0.99, 0.8429776038284089, -0.15073948340157142),
+    (1.01, 0.8399659166637371, -0.15042930812045174),
+    (1.29, 0.7984491121368332, -0.1461338830409015),
+    (1.45, 0.775261303389097, -0.14371843091071673),
+    (2.4, 0.6453466069650254, -0.1299469372764785),
+    (9.0, 0.04704000268662241, -0.05761291662705933),
+  ]
+  assert wrong(Coefficient.sinc_of_square, 1.0e-15, rows) == []
+}
+
+@test
+fn sine_defect_and_its_derivative() {
+  series = [
+    (0.0, 0.16666666666666666, -0.008333333333333333),
+    (0.1, 0.16583531470708915, -0.00829373336548028),
+    (0.3, 0.1641844496072943, -0.008215027062769834),
+    (0.6, 0.16173750323430133, -0.008098192744399374),
+    (0.99, 0.15860848098140518, -0.007948482403872475),
+  ]
+  assert wrong(Coefficient.sine_defect_of_square, 1.0e-14, series) == []
+  # The derivative of the formula loses 8 bits just above 1, and fewer further up. The last argument
+  # is 2^700, and the cube of its angle overflows.
+  formula = [
+    (1.01, 0.15844958746164645, -0.007940870634846256),
+    (1.45, 0.15499220455924342, -0.007775016309328769),
+    (2.4, 0.14777224709790607, -0.007427212425594826),
+    (9.0, 0.10588444414593084, -0.005363503057652391),
+    (39.0, 0.025797778901917277, -0.000991982605144778),
+    (5.260135901548374e210, 1.90109156629516e-211, 0.0),
+  ]
+  assert wrong(Coefficient.sine_defect_of_square, 3.0e-14, formula) == []
+}
+
+@test
+fn sine_defect_slope_and_its_derivative() {
+  series = [
+    (0.0, -0.008333333333333333, 0.0003968253968253968),
+    (0.1, -0.00829373336548028, 0.00039517496071544815),
+    (0.3, -0.008215027062769834, 0.0003918920491088384),
+    (0.9, -0.007982814376931869, 0.0003821856245117901),
+    (1.2, -0.0078688761125175, 0.0003774115246904993),
+    (2.0, -0.007571962356943674, 0.0003649337838035199),
+    (3.0, -0.007214620215431531, 0.00034984296099072504),
+    (3.9, -0.00690569575611733, 0.0003367284618210404),
+    (3.99, -0.006875448169764674, 0.00033544083844298735),
+  ]
+  assert wrong(Coefficient.sine_defect_slope_of_square, 1.0e-15, series) == []
+  # The derivative of the formula loses 7 bits just above 4, and fewer further up. The last argument
+  # is 2^480, and the fifth power of its angle overflows.
+  formula = [
+    (4.01, -0.006868742208914411, 0.0003351552818115823),
+    (5.0, -0.006543847998314729, 0.0003212815720856879),
+    (9.0, -0.005363503057652391, 0.000270168898380366),
+    (39.0, -0.000991982605144778, 6.257765480321685e-5),
+    (3.1217485503159922e144, -1.5063703552799908e-289, 0.0),
+  ]
+  assert wrong(Coefficient.sine_defect_slope_of_square, 2.0e-14, formula) == []
+}
+
+@test
+fn arc_over_sine_and_its_derivative() {
+  # The argument is the square of the sine. The series is used up to 1/65.
+  arc_over_sine = |s: Dual[Float]| {
+    one: Dual[Float] = Num.one()
+    Coefficient.arc_over_sine(s, Real.sqrt(one.sub(s)))
+  }
+  rows = [
+    (0.0, 1.0, 0.16666666666666666),
+    (1.0e-6, 1.0000001666667417, 0.16666681666680058),
+    (0.0001, 1.0000166674167112, 0.16668166800607392),
+    (0.001, 1.00016674171134, 0.16681680071687785),
+    (0.01, 1.0016742116155979, 0.1681801821807056),
+    (0.015, 1.0025170272249178, 0.1689472164946339),
+  ]
+  assert wrong(arc_over_sine, 1.0e-15, rows) == []
+}

@@ -1,31 +1,122 @@
-# The two functions that the exponential maps and their derivatives are built from. Both are smooth
-# at 0, where the usual formulas divide 0 by 0. For small angles they are power series in the square
-# of the angle, long enough that a number carrying a derivative also gets it right.
+# The functions that the exponential maps and their derivatives are built from. All are smooth at 0,
+# where the usual formulas divide 0 by 0 or take a square root, which has no derivative there. For
+# small arguments they are power series, long enough that a number carrying a derivative also gets
+# it right.
+#
+# In space the angle is the length of a vector, and a length has no derivative at 0. So there are
+# functions that take the square of the angle. They need the angle itself only when it is not small.
 
 import Math.Numeric.{Num, Real}
 
 ## `sin(x) / x`, and 1 at 0.
 pub fn sinc[T: Real](x: T) -> T {
-  if is_small(x) {
-    one: T = Num.one()
-    square = x.mul(x)
-    one.sub(square.mul(series(square)))
-  } else {
-    Real.sin(x).div(x)
-  }
+  square = x.mul(x)
+  if is_small(square) { sinc_series(square) } else { Real.sin(x).div(x) }
+}
+
+## `sinc` of the angle whose square is `s`.
+pub fn sinc_of_square[T: Real](s: T) -> T {
+  if is_small(s) { sinc_series(s) } else { sinc(Real.sqrt(s)) }
 }
 
 ## `(x - sin(x)) / x^3`, and 1/6 at 0.
 pub fn sine_defect[T: Real](x: T) -> T {
   square = x.mul(x)
-  if is_small(x) { series(square) } else { x.sub(Real.sin(x)).div(square.mul(x)) }
+  if is_small(square) { series(square) } else { x.sub(Real.sin(x)).div(square.mul(x)) }
+}
+
+## `sine_defect` of the angle whose square is `s`.
+pub fn sine_defect_of_square[T: Real](s: T) -> T {
+  if is_small(s) {
+    series(s)
+  } else {
+    # Divided twice, since `x^3` can overflow when `s` does not.
+    x = Real.sqrt(s)
+    x.sub(Real.sin(x)).div(x).div(s)
+  }
+}
+
+## `(1 - cos(x)) / x^2` for the angle `x` whose square is `s`, and 1/2 at 0.
+pub fn cosine_defect_of_square[T: Real](s: T) -> T {
+  half_square(sinc_of_square(quartered(s)))
+}
+
+## `cos(x)` for the angle `x` whose square is `s`.
+pub fn cos_of_square[T: Real](s: T) -> T {
+  if is_small(s) {
+    one: T = Num.one()
+    one.sub(s.mul(cosine_defect_of_square(s)))
+  } else {
+    Real.cos(Real.sqrt(s))
+  }
+}
+
+## `(1 - h * cos(h) / sin(h)) / x^2` for `h = x / 2`, and 1/12 at 0.
+pub fn cotangent_defect[T: Real](x: T) -> T {
+  h = halved(x)
+  cotangent_from(half_square(sinc(halved(h))), sine_defect(h), sinc(h))
+}
+
+## `cotangent_defect` of the angle whose square is `s`.
+pub fn cotangent_defect_of_square[T: Real](s: T) -> T {
+  h = quartered(s)
+  cotangent_from(cosine_defect_of_square(h), sine_defect_of_square(h), sinc_of_square(h))
+}
+
+# `cotangent_defect` from the other functions of half the angle. The difference of the first two is
+# `(sin(h) - h * cos(h)) / h^3`, 1/3 at 0, without the subtraction of nearly equal numbers.
+fn cotangent_from[T: Real](cosine_defect: T, sine_defect: T, sinc: T) -> T {
+  cosine_defect.sub(sine_defect).div(sinc.mul(Real.from_int(4)))
+}
+
+## The derivative of `cosine_defect_of_square` at `s`, -1/24 at 0.
+pub fn cosine_defect_slope_of_square[T: Real](s: T) -> T {
+  h = quartered(s)
+  # The slope of `sinc_of_square` is half of this difference, with the sign changed.
+  difference = cosine_defect_of_square(h).sub(sine_defect_of_square(h))
+  sinc_of_square(h).mul(difference).mul(Real.from_float(-0.125))
+}
+
+## The derivative of `sine_defect_of_square` at `s`: `(3 * sin(x) - 2 * x - x * cos(x)) / (2 * x^5)`
+## for the angle `x` whose square is `s`, and -1/120 at 0.
+pub fn sine_defect_slope_of_square[T: Real](s: T) -> T {
+  # Below 4, the first omitted term of the series is less than a rounding of the sum, and so it is
+  # in the derivative. From the angle 2 up, the subtractions of the formula lose less than 4 bits.
+  if s.less_than(Real.from_int(4)) {
+    slope_series(s)
+  } else {
+    # Divided step by step, as in `sine_defect_of_square`.
+    x = Real.sqrt(s)
+    three: T = Real.from_int(3)
+    twice = x.add(x)
+    three.mul(Real.sin(x)).sub(twice).sub(x.mul(Real.cos(x))).div(twice).div(s).div(s)
+  }
+}
+
+## `x / sin(x)` for the angle `x` from 0 to `π / 2` with the given cosine and square of the sine, and
+## 1 at 0. When both are those of a vector longer or shorter than 1, the result is divided by its
+## length.
+pub fn arc_over_sine[T: Real](sine_squared: T, cosine: T) -> T {
+  cosine_squared = cosine.mul(cosine)
+  # Where the tangent is less than 1/8, the first omitted term of the series is less than a rounding
+  # of the sum, and so it is in the derivative.
+  if sine_squared.mul(Real.from_int(64)).less_than(cosine_squared) {
+    arc_series(sine_squared.div(cosine_squared)).div(cosine)
+  } else {
+    sine = Real.sqrt(sine_squared)
+    Real.atan2(sine, cosine).div(sine)
+  }
 }
 
 # Below 1, the first omitted term of `series` is less than a rounding of the sum. Above 1,
 # `x - sin(x)` loses less than 3 bits.
-fn is_small[T: Real](x: T) -> Bool {
+fn is_small[T: Real](square: T) -> Bool {
+  square.less_than(Num.one())
+}
+
+fn sinc_series[T: Real](s: T) -> T {
   one: T = Num.one()
-  x.mul(x).less_than(one)
+  one.sub(s.mul(series(s)))
 }
 
 # `1/3! - s/5! + s^2/7! - ... - s^7/17!`.
@@ -40,7 +131,49 @@ fn series[T: Real](s: T) -> T {
   step(0.16666666666666666, s, a1)
 }
 
+# The derivative of the whole of `series`: `-1/5! + 2 s/7! - 3 s^2/9! + ... - 11 s^10/25!`.
+fn slope_series[T: Real](s: T) -> T {
+  a10: T = Real.from_float(-7.091645312822921e-25)
+  a9 = step(-3.868170170630684e-22, s, a10)
+  a8 = step(-1.7615646957052136e-19, s, a9)
+  a7 = step(-6.576508197299464e-17, s, a8)
+  a6 = step(-1.9680200780418645e-14, s, a7)
+  a5 = step(-4.58829823909189e-12, s, a6)
+  a4 = step(-8.029521918410807e-10, s, a5)
+  a3 = step(-1.0020843354176688e-7, s, a4)
+  a2 = step(-8.267195767195768e-6, s, a3)
+  a1 = step(-3.968253968253968e-4, s, a2)
+  step(-0.008333333333333333, s, a1)
+}
+
+# `atan(x) / x` for the `x` whose square is `s`: `1 - s/3 + s^2/5 - ... - s^9/19`.
+fn arc_series[T: Real](s: T) -> T {
+  a9: T = Real.from_float(0.05263157894736842)
+  a8 = step(0.058823529411764705, s, a9)
+  a7 = step(0.06666666666666667, s, a8)
+  a6 = step(0.07692307692307693, s, a7)
+  a5 = step(0.09090909090909091, s, a6)
+  a4 = step(0.1111111111111111, s, a5)
+  a3 = step(0.14285714285714285, s, a4)
+  a2 = step(0.2, s, a3)
+  a1 = step(0.3333333333333333, s, a2)
+  step(1.0, s, a1)
+}
+
 fn step[T: Real](coefficient: Float, s: T, rest: T) -> T {
   c: T = Real.from_float(coefficient)
   c.sub(s.mul(rest))
+}
+
+fn halved[T: Real](x: T) -> T {
+  x.mul(Real.from_float(0.5))
+}
+
+fn half_square[T: Real](x: T) -> T {
+  halved(x.mul(x))
+}
+
+# The square of half the angle whose square is `s`.
+fn quartered[T: Real](s: T) -> T {
+  s.mul(Real.from_float(0.25))
 }
