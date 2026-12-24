@@ -40,6 +40,7 @@ x = Cholesky.factor(a).map(|c| c.solve(b))
 | `Element` | 少しの未知数だけに触れる、小さい密な行列。大きな行列はこれらの和 |
 | `Ordering` | 0 がなるべく残る、未知数を消す順番（近似最小次数法） |
 | `Structure`、`Elimination` | 似た列をまとめ、小さい密な行列に分けて分解する（マルチフロンタル法） |
-| `Tile`、`Table` | 3×3 のかたまりの計算と、js でも安く書き換えられる配列 |
+| `Tile` | 3×3 のかたまりの計算 |
+| `Flat`、`Table` | リストを作らずに作る配列と、少しずつ書き換える大きい配列 |
 
-上の 3 つが使うための入り口です。下のものは、連立方程式を小さい行列の和として直接渡したいときに使います。因子グラフのライブラリ [emela-factor-graph](https://github.com/Nyanziba/emela-factor-graph) は、`Element`、`Elimination`、`Growing` を使います。
+上の 3 つが使うための入り口です。下のものは、連立方程式を小さい行列の和として直接渡したいときに使います。因子グラフのライブラリ [emela-factor-graph](https://github.com/Nyanziba/emela-factor-graph) は、`Growing`、`Element`、`Structure`、`Elimination`、`Tile`、`Table` を使います。

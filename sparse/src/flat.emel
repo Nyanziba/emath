@@ -1,0 +1,33 @@
+# Plain arrays, where a list would take an allocation for each element.
+#
+# The JS target copies an array at the first `Array.set` of a loop, and then writes into that copy.
+# This holds as long as the loop itself reads and writes the array, and does nothing else with it:
+# no inner loop and no function that is given the array, except for small ones such as `at`, which
+# are put in line. In the call for the next step, no argument after the `Array.set` may read the
+# array either. So what is large and written in many small loops belongs in a `Table`.
+
+import Std.Array
+import Std.Array.{Array}
+
+## The element at `index`. A defect if out of range.
+pub fn at[A](a: Array[A], index: Int) -> A {
+  a.get(index) match {
+    Some(x) -> x
+    None    -> outside(index)
+  }
+}
+
+fn outside[A](index: Int) -> A {
+  panic("Flat was given the position #{index}")
+}
+
+## The array of `f(0)` to `f(size - 1)`.
+pub fn tabulate[A](size: Int, f: fn(Int) -> A fails {} uses {}) -> Array[A] {
+  # The compiler makes no list for a function that is written here and has no effects.
+  Array.from_list(List.range(0, size).map(|i| f(i)))
+}
+
+## `size` copies of `value`.
+pub fn repeat[A](value: A, size: Int) -> Array[A] {
+  tabulate(size, |_| value)
+}

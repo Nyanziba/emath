@@ -4,20 +4,36 @@ import Autodiff.Dual
 import Autodiff.Dual.{Dual}
 import Linalg.Mat3
 import Linalg.Mat3.{Mat3}
+import Linalg.Mat6.{Mat6}
 import Linalg.Vec3.{Vec3}
+import Linalg.Vec6.{Vec6}
+import Math.Numeric.{Num}
 
-# 0, both sides of the angles at which the formulas switch to series (1 for `sine_defect(angle)`, 2
-# for `sinc(angle / 2)`, 4 for `sinc(angle / 4)`), and both sides of the ends of the range of `log`.
+# 0, both sides of the angles at which the formulas switch to series (0.24871 for `log` of `So3`, 1
+# for `sine_defect(angle)`, 2 for `sinc(angle / 2)`), and values just inside both ends of the range of
+# `log`. The angles between them show whether a series is used too far or not far enough. The tests
+# of the Jacobians add both sides of 4, where `sinc(angle / 4)` switches, and those of `So3` and `Se3`
+# add angles beyond `π`.
 const ANGLES: List[Float] = [
   0.0,
   1.0e-300,
   1.0e-9,
   1.0e-4,
-  0.3,
+  0.001,
+  0.01,
+  0.1,
+  0.2487,
+  0.2488,
+  0.32,
+  0.6,
   0.999999,
   1.000001,
+  1.1,
+  1.2,
   1.999999,
   2.000001,
+  2.4,
+  2.8,
   3.0,
   3.141592653589,
   -1.0e-9,
@@ -27,8 +43,27 @@ const ANGLES: List[Float] = [
   -3.141592653589,
 ]
 
+# Vectors of length 1.
+const AXES: List[Vec3[Float]] = [
+  Vec3(x: 1.0, y: 0.0, z: 0.0),
+  Vec3(x: 0.0, y: 1.0, z: 0.0),
+  Vec3(x: 0.0, y: 0.0, z: 1.0),
+  Vec3(x: 0.48, y: -0.6, z: 0.64),
+  Vec3(x: -0.6, y: 0.0, z: -0.8),
+]
+
 pub fn angles() -> List[Float] {
   ANGLES
+}
+
+## The rotation vectors by each of `angles` around each of a few axes.
+pub fn rotation_vectors(angles: List[Float]) -> List[Vec3[Float]] {
+  AXES.flat_map(|axis| angles.map(|a| axis.scale(a)))
+}
+
+## The largest magnitude of a component.
+pub fn size(v: Vec3[Float]) -> Float {
+  Float.max(Float.abs(v.x), Float.max(Float.abs(v.y), Float.abs(v.z)))
 }
 
 pub fn largest(m: Mat3[Float]) -> Float {
@@ -42,15 +77,84 @@ pub fn is_close(a: Mat3[Float], b: Mat3[Float], tolerance: Float) -> Bool {
   largest(a.sub(b)) <= tolerance
 }
 
+pub fn largest6(m: Mat6[Float]) -> Float {
+  [m.m00, m.m01, m.m10, m.m11].fold(0.0, |acc, block| Float.max(acc, largest(block)))
+}
+
+pub fn is_close6(a: Mat6[Float], b: Mat6[Float], tolerance: Float) -> Bool {
+  largest6(a.sub(b)) <= tolerance
+}
+
+## `v` as values that do not depend on the variable.
+pub fn constant[T: Num](v: Vec3[T]) -> Vec3[Dual[T]] {
+  Vec3(x: Dual.constant(v.x), y: Dual.constant(v.y), z: Dual.constant(v.z))
+}
+
+pub fn constant6[T: Num](v: Vec6[T]) -> Vec6[Dual[T]] {
+  Vec6(head: constant(v.head), tail: constant(v.tail))
+}
+
+pub fn slopes[T](v: Vec3[Dual[T]]) -> Vec3[T] {
+  Vec3(x: v.x.slope, y: v.y.slope, z: v.z.slope)
+}
+
+pub fn matrix_slopes[T](m: Mat3[Dual[T]]) -> Mat3[T] {
+  Mat3(
+    m00: m.m00.slope,
+    m01: m.m01.slope,
+    m02: m.m02.slope,
+    m10: m.m10.slope,
+    m11: m.m11.slope,
+    m12: m.m12.slope,
+    m20: m.m20.slope,
+    m21: m.m21.slope,
+    m22: m.m22.slope,
+  )
+}
+
+pub fn matrix_slopes6[T](m: Mat6[Dual[T]]) -> Mat6[T] {
+  Mat6(
+    m00: matrix_slopes(m.m00),
+    m01: matrix_slopes(m.m01),
+    m10: matrix_slopes(m.m10),
+    m11: matrix_slopes(m.m11),
+  )
+}
+
 ## The matrix of the derivatives of `f` at `v`, one column for each component.
-pub fn jacobian(f: fn(Vec3[Dual[Float]]) -> Vec3[Dual[Float]], v: Vec3[Float]) -> Mat3[Float] {
+pub fn jacobian[T: Num](f: fn(Vec3[Dual[T]]) -> Vec3[Dual[T]], v: Vec3[T]) -> Mat3[T] {
   x = Dual.constant(v.x)
   y = Dual.constant(v.y)
   z = Dual.constant(v.z)
-  slopes = |w: Vec3[Dual[Float]]| Vec3(x: w.x.slope, y: w.y.slope, z: w.z.slope)
   Mat3.from_rows(
     slopes(f(Vec3(x: Dual.variable(v.x), y:, z:))),
     slopes(f(Vec3(x:, y: Dual.variable(v.y), z:))),
     slopes(f(Vec3(x:, y:, z: Dual.variable(v.z)))),
   ).transpose()
+}
+
+pub fn jacobian6[T: Num](f: fn(Vec6[Dual[T]]) -> Vec6[Dual[T]], v: Vec6[T]) -> Mat6[T] {
+  head = constant(v.head)
+  tail = constant(v.tail)
+  Mat6(
+    m00: jacobian(|u| f(Vec6(head: u, tail:)).head, v.head),
+    m01: jacobian(|u| f(Vec6(head:, tail: u)).head, v.tail),
+    m10: jacobian(|u| f(Vec6(head: u, tail:)).tail, v.head),
+    m11: jacobian(|u| f(Vec6(head:, tail: u)).tail, v.tail),
+  )
+}
+
+## 0 as the variable by which a function is differentiated twice. The slope of the slope of a result
+## is its second derivative.
+pub fn twice() -> Dual[Dual[Float]] {
+  Dual.variable(Dual.variable(0.0))
+}
+
+## The matrix that takes `u` to `v.cross(u)`.
+pub fn cross(v: Vec3[Float]) -> Mat3[Float] {
+  Mat3.from_rows(
+    Vec3(x: 0.0, y: -v.z, z: v.y),
+    Vec3(x: v.z, y: 0.0, z: -v.x),
+    Vec3(x: -v.y, y: v.x, z: 0.0),
+  )
 }

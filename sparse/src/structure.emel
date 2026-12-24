@@ -5,108 +5,213 @@
 # placed in the order of elimination. The columns are cut into fronts: runs of columns with nearly
 # the same rows below them. A front is eliminated as one dense block, and what is left of it is
 # added into a later front, its parent. The fronts form a forest, listed with the children before
-# the parents, so a stack is enough to walk it in either direction.
+# the parents. So on the way up, a stack is enough to hold what the children left.
 
+import Flat
 import Ordering
 import Ordering.{Step}
 import Std.Array
 import Std.Array.{Array}
-import Table
+import Tile
 
-## A tile or a vector of an element: the number of the element, and the place in its list. `turned` when
-## the lower triangle of the matrix needs its transpose.
-pub type Part(element: Int, index: Int, turned: Bool)
+## A run of columns. The places of its pivots are `first` and the `pivots - 1` that follow, and
+## `below` holds the places of its other rows in increasing order. `children` counts the fronts that
+## are added into this one.
+##
+## `start` is where its first tile stands when the columns of all pivots are written one after the
+## other, each from the diagonal down.
+pub type Front(first: Int, pivots: Int, below: Array[Int], children: Int, start: Int)
   derive Eq, Show
 
-## A tile of the matrix: its row, and the parts that add up to it.
-pub type Cell(row: Int, parts: List[Part])
-  derive Eq, Show
-
-## A column that a front eliminates: its cells from the diagonal down, and the vectors that add up
-## to its right side.
-pub type Pivot(cells: List[Cell], loads: List[Part])
-  derive Eq, Show
-
-## `rows` holds the places of all rows of the front in increasing order. The first ones are those of
-## the pivots. `children` counts the fronts that are added into this one.
-pub type Front(pivots: List[Pivot], rows: List[Int], children: Int)
-  derive Eq, Show
-
-## The fronts, with the children before the parents. The tiles of the unknowns, taken in the order
-## of the unknowns, are at `places` in the order of elimination.
-pub type Structure(fronts: List[Front], places: List[Int])
-  derive Eq, Show
-
-## An unknown of an element, as a part of a system sees it.
-pub enum Member {
-  ## An unknown of the part, by its number.
-  Inside(Int)
-  ## An unknown of so many tiles that is not in the part. Its tiles are left out.
-  Outside(Int)
+## The number of rows of a front.
+pub fn rows(f: Front) -> Int {
+  f.pivots + f.below.size()
 }
+
+## The row of a front that has the place `place`. It must be there.
+pub fn row_at(f: Front, place: Int) -> Int {
+  if place < f.first + f.pivots {
+    place - f.first
+  } else {
+    f.pivots + f.below.lower_bound(place)
+  }
+}
+
+## The fronts, with the children before the parents, and where the numbers of the elements go.
+##
+## An unknown of `sizes[i]` tiles has the places from `starts[i]` on. The vectors of all elements
+## are numbered one after the other, and so are their tiles. Vector `i` goes to the place
+## `vectors[i]`, and the vectors of element `k` end before the number `ends[k]`. Tile `i` goes to
+## `targets[i]`, which counts as `Front.start` does.
+pub type Structure(
+  fronts: List[Front],
+  sizes: Array[Int],
+  starts: Array[Int],
+  ends: Array[Int],
+  vectors: Array[Int],
+  targets: Array[Int],
+)
   derive Eq, Show
+
+## The place and the target of what is not in the part of the system.
+pub const NOWHERE = -1
+
+## The target of a tile that is to be transposed before it is added at `target`. This is its own
+## inverse.
+pub fn turned(target: Int) -> Int {
+  -2 - target
+}
 
 ## The structure for unknowns of `sizes` tiles, and elements that touch the unknowns listed in
-## `cliques`. An element gives the lower triangle of its own matrix row after row, and its own vector,
-## with the tiles of its unknowns in the order listed.
+## `cliques`. An element gives the lower triangle of its own matrix row after row, and its own
+## vector, with the tiles of its unknowns in the order listed. A defect if there is no such unknown,
+## or if a size is less than 1.
 pub fn analyze(sizes: List[Int], cliques: List[List[Int]]) -> Structure {
-  analyze_part(sizes, cliques.map(|clique| clique.map(|v| Inside(v))), [], [])
+  if sizes.any(|size| size < 1) {
+    panic("Structure.analyze was given the sizes #{sizes}")
+  }
+  count = sizes.length()
+  if cliques.any(|clique| clique.any(|u| u < 0 || u >= count)) {
+    panic("Structure.analyze was given an unknown that is not among the #{count}")
+  }
+  analyze_part(Array.from_list(sizes), cliques, [], [])
 }
 
-## The structure for a part of a system. The unknowns in each of `ties` are tied to each other by
-## something that is not an element. Those in `last` are eliminated after all others.
+## The structure for a part of a system. Each size must be at least 1. In `cliques`, a number `-n`
+## stands for an unknown of `n` tiles that is not in the part. Its tiles are left out. The unknowns in
+## each of `ties` are tied to each other by something that is not an element. Those in `last` are
+## eliminated after all others.
 pub fn analyze_part(
-  sizes: List[Int],
-  cliques: List[List[Member]],
+  sizes: Array[Int],
+  cliques: List[List[Int]],
   ties: List[List[Int]],
   last: List[Int],
 ) -> Structure {
-  sizes1 = Array.from_list(sizes)
-  tied = cliques.map(|clique| clique.flat_map(inside)).append(ties)
-  steps = Ordering.minimum_degree(sizes1, tied, last)
-  groups = grouped(sizes1, steps)
-  starts = started(groups.flat_map(|g| g.members), sizes1, 0, Table.repeat(0, sizes1.size()))
-  places = cliques.map(|clique| clique.flat_map(|m| places_of(sizes1, starts, m)))
-  total = sizes.fold(0, |a, b| a + b)
-  slots = slots_of(places, 0, Table.repeat([], total))
-  loads = loads_of(places, 0, Table.repeat([], total))
-  Structure(
-    fronts: fronts_from(groups, sizes1, starts, 0, slots, loads, []),
-    places: List.range(0, sizes1.size()).flat_map(|v| tiles_of(sizes1, starts, v)),
-  )
+  steps = Ordering.minimum_degree(sizes, cliques.append(ties), last)
+  groups = grouped(forest(steps, sizes.size()), sizes)
+  starts = started(groups, sizes)
+  fronts = fronts_from(groups, sizes, starts)
+  ends = ended(cliques, sizes)
+  vectors = placed(cliques, sizes, starts, ends)
+  Structure(fronts:, sizes:, starts:, ends:, vectors:, targets: targeted(fronts, ends, vectors))
 }
 
-fn inside(member: Member) -> List[Int] {
-  member match {
-    Inside(v)  -> [v]
-    Outside(_) -> []
+## The places of the tiles of the unknowns, taken in the order of the unknowns.
+pub fn places(s: Structure) -> List[Int] {
+  List.range(0, s.sizes.size()).flat_map(|v| {
+    start = Flat.at(s.starts, v)
+    List.range(start, start + Flat.at(s.sizes, v))
+  })
+}
+
+# No unknown has this number.
+const NONE = -1
+
+# The parent of an unknown is the first one of its neighbors to be eliminated. `children` holds the
+# first child of each unknown, and `siblings` the next child of the same parent.
+type Forest(
+  roots: List[Int],
+  children: Array[Int],
+  siblings: Array[Int],
+  neighbors: Array[List[Int]],
+  weights: Array[Int],
+)
+
+# `steps` starts from the last. So the neighbors of an unknown have their ranks before it, and the
+# children are listed in the order of elimination.
+fn forest(steps: List[Step], n: Int) -> Forest {
+  loop go(
+    rest: steps,
+    rank: n,
+    unknown: NONE,
+    others: [],
+    parent: NONE,
+    least: n,
+    roots: [],
+    ranks: Flat.repeat(0, n),
+    children: Flat.repeat(NONE, n),
+    siblings: Flat.repeat(NONE, n),
+    neighbors: Flat.repeat([], n),
+    weights: Flat.repeat(0, n),
+  ) {
+    others match {
+      [u, ..others1] -> {
+        r = Flat.at(ranks, u)
+        (parent1, least1) = if r < least { (u, r) } else { (parent, least) }
+        go(
+          rest,
+          rank,
+          unknown,
+          others1,
+          parent1,
+          least1,
+          roots,
+          ranks,
+          children,
+          siblings,
+          neighbors,
+          weights,
+        )
+      }
+      [] -> if parent != NONE {
+        sibling = Flat.at(children, parent)
+        go(
+          rest,
+          rank,
+          unknown,
+          [],
+          NONE,
+          n,
+          roots,
+          ranks,
+          Array.set(children, parent, unknown),
+          Array.set(siblings, unknown, sibling),
+          neighbors,
+          weights,
+        )
+      } else {
+        rest match {
+          [] -> Forest(roots: roots.reverse(), children:, siblings:, neighbors:, weights:)
+          [s, ..rest1] -> go(
+            rest1,
+            rank - 1,
+            s.unknown,
+            s.neighbors,
+            NONE,
+            n,
+            if s.neighbors.is_empty() { [s.unknown, ..roots] } else { roots },
+            Array.set(ranks, s.unknown, rank - 1),
+            children,
+            siblings,
+            Array.set(neighbors, s.unknown, s.neighbors),
+            Array.set(weights, s.unknown, s.weight),
+          )
+        }
+      }
+    }
   }
 }
 
-# The place of a tile that is not in the part.
-const NOWHERE = -1
+# The unknowns that one front eliminates, first to last, and the ones in the rows below, which have
+# `weight` tiles.
+type Group(members: List[Int], below: List[Int], weight: Int, children: Int)
 
-fn places_of(sizes: Array[Int], starts: Array[Array[Int]], member: Member) -> List[Int] {
-  member match {
-    Inside(v)      -> tiles_of(sizes, starts, v)
-    Outside(count) -> List.range(0, count).map(|_| NOWHERE)
+# Parents before children, so that the result has the children first.
+fn grouped(forest: Forest, sizes: Array[Int]) -> List[Group] {
+  loop go(pending: forest.roots, done: []) {
+    pending match {
+      [] -> done
+      [v, ..rest] -> {
+        (members, children, pending1) = absorbed(v, forest, sizes, rest)
+        below = Flat.at(forest.neighbors, v)
+        go(
+          pending1,
+          [Group(members:, below:, weight: Flat.at(forest.weights, v), children:), ..done],
+        )
+      }
+    }
   }
 }
-
-fn tiles_of(sizes: Array[Int], starts: Array[Array[Int]], unknown: Int) -> List[Int] {
-  start = Table.at(starts, unknown)
-  List.range(start, start + size_of(sizes, unknown))
-}
-
-fn size_of(sizes: Array[Int], unknown: Int) -> Int {
-  sizes.get(unknown) match {
-    Some(n) -> n
-    None    -> panic("Structure: there is no unknown #{unknown}")
-  }
-}
-
-# The unknowns that one front eliminates, first to last, and the ones in the rows below.
-type Group(members: List[Int], below: List[Int], children: Int)
 
 # A child joins the front of its parent when it has the same rows below, or nearly so. Its missing
 # tiles are then held as zeros. This costs a few multiplications, but a front costs more. The limits
@@ -114,235 +219,208 @@ type Group(members: List[Int], below: List[Int], children: Int)
 const MOST_MISSING = 4
 const MOST_PIVOTS = 16
 
-fn grouped(sizes: Array[Int], steps: List[Step]) -> List[Group] {
-  n = sizes.size()
-  first = steps match {
-    [s, ..] -> s
-    []      -> Step(unknown: 0, neighbors: [], weight: 0)
-  }
-  by_unknown = steps.fold(Table.repeat(first, n), |t, s| Table.set(t, s.unknown, s))
-  ranks = ranked(steps, n, Table.repeat(0, n))
-  roots = steps.filter(|s| s.neighbors.is_empty()).map(|s| s.unknown)
-  children = steps.fold(
-    Table.repeat([], n),
-    |t, s| s.neighbors match {
-      [] -> t
-      [u, ..us] -> {
-        # The parent is the first neighbor to be eliminated after it.
-        parent = us.fold(u, |a, b| if Table.at(ranks, b) < Table.at(ranks, a) { b } else { a })
-        Table.push(t, parent, s.unknown)
-      }
-    },
-  )
-  groups_from(roots, sizes, by_unknown, children, [])
-}
-
-# The place of each unknown in the order of elimination. `steps` starts from the last.
-fn ranked(steps: List[Step], rank: Int, ranks: Array[Array[Int]]) -> Array[Array[Int]] {
-  steps match {
-    []          -> ranks
-    [s, ..rest] -> ranked(rest, rank - 1, Table.set(ranks, s.unknown, rank))
-  }
-}
-
-# Parents before children, so that the result has the children first.
-fn groups_from(
-  pending: List[Int],
-  sizes: Array[Int],
-  steps: Array[Array[Step]],
-  children: Array[Array[List[Int]]],
-  done: List[Group],
-) -> List[Group] {
-  pending match {
-    [] -> done
-    [v, ..rest] -> {
-      top = Table.at(steps, v)
-      size = size_of(sizes, v)
-      (members, others) = absorbed(
-        Table.at(children, v),
-        sizes,
-        steps,
-        children,
-        size,
-        size + top.weight,
-        [v],
-        [],
-      )
-      group = Group(members:, below: top.neighbors, children: others.length())
-      groups_from(others.append(rest), sizes, steps, children, [group, ..done])
-    }
-  }
-}
-
-# `pivots` and `rows` are the tiles of the front so far. A child stands before its parent in
-# `members`.
+# The members of the front whose last unknown is `top`, where a child stands before its parent. The
+# children that do not join it are counted, and put before `pending`.
 fn absorbed(
-  candidates: List[Int],
+  top: Int,
+  forest: Forest,
   sizes: Array[Int],
-  steps: Array[Array[Step]],
-  children: Array[Array[List[Int]]],
-  pivots: Int,
-  rows: Int,
-  members: List[Int],
-  others: List[Int],
-) -> (List[Int], List[Int]) {
-  candidates match {
-    [] -> (members, others)
-    [c, ..rest] -> {
-      missing = rows - Table.at(steps, c).weight
+  pending: List[Int],
+) -> (List[Int], Int, List[Int]) {
+  size = Flat.at(sizes, top)
+  # `pivots` and `rows` are the tiles of the front so far. `later` holds the siblings of members.
+  loop go(
+    next: Flat.at(forest.children, top),
+    later: [],
+    pivots: size,
+    rows: size + Flat.at(forest.weights, top),
+    members: [top],
+    count: 0,
+    pending:,
+  ) {
+    if next == NONE {
+      later match {
+        [v, ..later1] -> go(v, later1, pivots, rows, members, count, pending)
+        []            -> (members, count, pending)
+      }
+    } else {
+      missing = rows - Flat.at(forest.weights, next)
+      sibling = Flat.at(forest.siblings, next)
       if missing == 0 || missing <= MOST_MISSING && pivots < MOST_PIVOTS {
-        size = size_of(sizes, c)
-        candidates1 = Table.at(children, c).append(rest)
-        members1 = [c, ..members]
-        absorbed(candidates1, sizes, steps, children, pivots + size, rows + size, members1, others)
+        size1 = Flat.at(sizes, next)
+        go(
+          Flat.at(forest.children, next),
+          [sibling, ..later],
+          pivots + size1,
+          rows + size1,
+          [next, ..members],
+          count,
+          pending,
+        )
       } else {
-        absorbed(rest, sizes, steps, children, pivots, rows, members, [c, ..others])
+        go(sibling, later, pivots, rows, members, count + 1, [next, ..pending])
       }
     }
   }
 }
 
 # The place of the first tile of each unknown.
-fn started(
-  unknowns: List[Int],
-  sizes: Array[Int],
-  next: Int,
-  starts: Array[Array[Int]],
-) -> Array[Array[Int]] {
-  unknowns match {
-    []          -> starts
-    [v, ..rest] -> started(rest, sizes, next + size_of(sizes, v), Table.set(starts, v, next))
-  }
-}
-
-# A tile of an element in the column that it goes to.
-type Slot(row: Int, part: Part)
-
-# `places` holds the places of the tiles of each element. The slots of each column are listed from
-# the last element.
-fn slots_of(
-  places: List[List[Int]],
-  element: Int,
-  slots: Array[Array[List[Slot]]],
-) -> Array[Array[List[Slot]]] {
-  places match {
-    []            -> slots
-    [own, ..rest] -> slots_of(rest, element + 1, triangle(own, [], element, 0, slots))
-  }
-}
-
-# `above` holds the places before the first of `places`, and `index` counts the tiles of the element.
-fn triangle(
-  places: List[Int],
-  above: List[Int],
-  element: Int,
-  index: Int,
-  slots: Array[Array[List[Slot]]],
-) -> Array[Array[List[Slot]]] {
-  places match {
-    [] -> slots
-    [row, ..rest] -> {
-      above1 = above.append([row])
-      slots1 = row_of_slots(row, above1, element, index, slots)
-      triangle(rest, above1, element, index + above1.length(), slots1)
+fn started(groups: List[Group], sizes: Array[Int]) -> Array[Int] {
+  loop go(rest: groups, members: [], place: 0, starts: Flat.repeat(0, sizes.size())) {
+    members match {
+      [v, ..members1] -> {
+        go(rest, members1, place + Flat.at(sizes, v), Array.set(starts, v, place))
+      }
+      [] -> rest match {
+        [g, ..rest1] -> go(rest1, g.members, place, starts)
+        []           -> starts
+      }
     }
   }
 }
 
-fn row_of_slots(
-  row: Int,
-  columns: List[Int],
-  element: Int,
-  index: Int,
-  slots: Array[Array[List[Slot]]],
-) -> Array[Array[List[Slot]]] {
-  columns match {
-    [] -> slots
-    [column, ..rest] -> {
-      turned = row < column
-      part = Part(element:, index:, turned:)
-      slots1 = if row == NOWHERE || column == NOWHERE {
-        slots
+fn fronts_from(groups: List[Group], sizes: Array[Int], starts: Array[Int]) -> List[Front] {
+  loop go(rest: groups, first: 0, start: 0, done: []) {
+    rest match {
+      [] -> done.reverse()
+      [g, ..rest1] -> {
+        pivots = g.members.fold(0, |acc, v| acc + Flat.at(sizes, v))
+        below = sorted(g.below, g.weight, sizes, starts)
+        f = Front(first:, pivots:, below:, children: g.children, start:)
+        go(rest1, first + pivots, start + Tile.count(f.rows(), pivots), [f, ..done])
+      }
+    }
+  }
+}
+
+# The places of the tiles of `unknowns` in increasing order. There are `count` of them.
+fn sorted(unknowns: List[Int], count: Int, sizes: Array[Int], starts: Array[Int]) -> Array[Int] {
+  # `more` counts the tiles of an unknown that are to come, the first of them at `place`. `hole`
+  # moves down from the end of the first `done` places to where this one belongs.
+  loop go(rest: unknowns, place: 0, more: 0, done: 0, hole: 0, places: Flat.repeat(0, count)) {
+    if more == 0 {
+      rest match {
+        [v, ..rest1] -> go(rest1, Flat.at(starts, v), Flat.at(sizes, v), done, done, places)
+        []           -> places
+      }
+    } else {
+      if hole > 0 && Flat.at(places, hole - 1) > place {
+        before = Flat.at(places, hole - 1)
+        go(rest, place, more, done, hole - 1, Array.set(places, hole, before))
       } else {
-        if turned {
-          Table.push(slots, row, Slot(row: column, part:))
-        } else {
-          Table.push(slots, column, Slot(row:, part:))
+        go(rest, place + 1, more - 1, done + 1, done + 1, Array.set(places, hole, place))
+      }
+    }
+  }
+}
+
+fn tiles_in(member: Int, sizes: Array[Int]) -> Int {
+  if member < 0 { -member } else { Flat.at(sizes, member) }
+}
+
+fn ended(cliques: List[List[Int]], sizes: Array[Int]) -> Array[Int] {
+  loop go(rest: cliques, element: 0, end: 0, ends: Flat.repeat(0, cliques.length())) {
+    rest match {
+      [] -> ends
+      [c, ..rest1] -> {
+        end1 = c.fold(end, |acc, m| acc + tiles_in(m, sizes))
+        go(rest1, element + 1, end1, Array.set(ends, element, end1))
+      }
+    }
+  }
+}
+
+fn placed(
+  cliques: List[List[Int]],
+  sizes: Array[Int],
+  starts: Array[Int],
+  ends: Array[Int],
+) -> Array[Int] {
+  # `more` counts the tiles of a member that are to come, the first of them at `place`.
+  loop go(
+    rest: cliques,
+    members: [],
+    place: 0,
+    more: 0,
+    at: 0,
+    vectors: Flat.repeat(NOWHERE, ends.get(ends.size() - 1).or(0)),
+  ) {
+    if more > 0 {
+      if place == NOWHERE {
+        go(rest, members, place, 0, at + more, vectors)
+      } else {
+        go(rest, members, place + 1, more - 1, at + 1, Array.set(vectors, at, place))
+      }
+    } else {
+      members match {
+        [m, ..members1] -> {
+          place1 = if m < 0 { NOWHERE } else { Flat.at(starts, m) }
+          go(rest, members1, place1, tiles_in(m, sizes), at, vectors)
+        }
+        [] -> rest match {
+          [c, ..rest1] -> go(rest1, c, 0, 0, at, vectors)
+          []           -> vectors
         }
       }
-      row_of_slots(row, rest, element, index + 1, slots1)
     }
   }
 }
 
-# The same for the vectors of the elements.
-fn loads_of(
-  places: List[List[Int]],
-  element: Int,
-  loads: Array[Array[List[Part]]],
-) -> Array[Array[List[Part]]] {
-  places match {
-    []            -> loads
-    [own, ..rest] -> loads_of(rest, element + 1, row_of_loads(own, element, 0, loads))
+fn targeted(fronts: List[Front], ends: Array[Int], vectors: Array[Int]) -> Array[Int] {
+  all = Array.from_list(fronts)
+  owners = owners_of(fronts)
+  count = loop go(k: 0, begin: 0, count: 0) {
+    if k == ends.size() {
+      count
+    } else {
+      end = Flat.at(ends, k)
+      go(k + 1, end, count + (end - begin) * (end - begin + 1) / 2)
+    }
   }
-}
-
-fn row_of_loads(
-  places: List[Int],
-  element: Int,
-  index: Int,
-  loads: Array[Array[List[Part]]],
-) -> Array[Array[List[Part]]] {
-  places match {
-    [] -> loads
-    [place, ..rest] -> {
-      loads1 = if place == NOWHERE {
-        loads
+  # The tiles of element `k` are for the vectors `begin` to `ends[k]`.
+  loop go(k: 0, begin: 0, i: 0, j: 0, at: 0, targets: Flat.repeat(NOWHERE, count)) {
+    if at == count {
+      targets
+    } else {
+      if i == Flat.at(ends, k) {
+        go(k + 1, i, i, i, at, targets)
       } else {
-        Table.push(loads, place, Part(element:, index:, turned: False))
+        row = Flat.at(vectors, i)
+        column = Flat.at(vectors, j)
+        target = if row == NOWHERE || column == NOWHERE {
+          NOWHERE
+        } else {
+          if row >= column {
+            target_of(Flat.at(all, Flat.at(owners, column)), row, column)
+          } else {
+            turned(target_of(Flat.at(all, Flat.at(owners, row)), column, row))
+          }
+        }
+        if j == i {
+          go(k, begin, i + 1, begin, at + 1, Array.set(targets, at, target))
+        } else {
+          go(k, begin, i, j + 1, at + 1, Array.set(targets, at, target))
+        }
       }
-      row_of_loads(rest, element, index + 1, loads1)
     }
   }
 }
 
-fn fronts_from(
-  groups: List[Group],
-  sizes: Array[Int],
-  starts: Array[Array[Int]],
-  first: Int,
-  slots: Array[Array[List[Slot]]],
-  loads: Array[Array[List[Part]]],
-  done: List[Front],
-) -> List[Front] {
-  groups match {
-    [] -> done.reverse()
-    [g, ..rest] -> {
-      after = g.members.fold(first, |acc, v| acc + size_of(sizes, v))
-      own = List.range(first, after)
-      below = g.below.flat_map(|v| tiles_of(sizes, starts, v)).sort()
-      front = Front(
-        pivots: own.map(|column| pivot(column, slots, loads)),
-        rows: own.append(below),
-        children: g.children,
-      )
-      fronts_from(rest, sizes, starts, after, slots, loads, [front, ..done])
-    }
-  }
+fn target_of(f: Front, row: Int, column: Int) -> Int {
+  f.start + Tile.position(f.rows(), f.row_at(row), column - f.first)
 }
 
-fn pivot(column: Int, slots: Array[Array[List[Slot]]], loads: Array[Array[List[Part]]]) -> Pivot {
-  own = Table.at(slots, column).reverse().sort_by(|a, b| Ord.compare(a.row, b.row))
-  # The diagonal is always there, even when no element touches the unknown.
-  Pivot(cells: cells_from(own, column, [], []), loads: Table.at(loads, column).reverse())
-}
-
-fn cells_from(slots: List[Slot], row: Int, parts: List[Part], done: List[Cell]) -> List[Cell] {
-  slots match {
-    [s, ..rest] where s.row == row -> cells_from(rest, row, [s.part, ..parts], done)
-    [s, ..rest] -> {
-      cells_from(rest, s.row, [s.part], [Cell(row:, parts: parts.reverse()), ..done])
+# For each place, the number of the front that it is a pivot of.
+fn owners_of(fronts: List[Front]) -> Array[Int] {
+  total = fronts.fold(0, |acc, f| acc + f.pivots)
+  loop go(rest: fronts, front: -1, more: 0, place: 0, owners: Flat.repeat(0, total)) {
+    if more > 0 {
+      go(rest, front, more - 1, place + 1, Array.set(owners, place, front))
+    } else {
+      rest match {
+        [f, ..rest1] -> go(rest1, front + 1, f.pivots, place, owners)
+        []           -> owners
+      }
     }
-    []                             -> [Cell(row:, parts: parts.reverse()), ..done].reverse()
   }
 }

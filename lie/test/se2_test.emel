@@ -81,8 +81,17 @@ fn right_jacobian_inverse_is_the_derivative_of_log() {
     zero = Vec3(x: 0.0, y: 0.0, z: 0.0)
     found = Support.jacobian(|d| a.retract(d).log(), zero)
     assert Support.is_close(Se2.right_jacobian_inverse(v), found, 1.0e-14)
-    product = Se2.right_jacobian(v).mul(Se2.right_jacobian_inverse(v))
-    assert Support.is_close(product, Mat3.identity(), 1.0e-14)
+  })
+}
+
+@test
+fn right_jacobian_inverse_undoes_right_jacobian() {
+  # Towards the angle 2π the inverse grows, and the rounding errors grow with it.
+  beyond = [3.999999, 4.000001, 5.0, 6.0, 6.28].map(|z| Vec3(x: 1.5, y: -2.5, z:))
+  velocities().append(beyond).each(|v| {
+    inverse = Se2.right_jacobian_inverse(v)
+    product = Se2.right_jacobian(v).mul(inverse)
+    assert Support.is_close(product, Mat3.identity(), 1.0e-15 * Support.largest(inverse))
   })
 }
 

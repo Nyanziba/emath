@@ -1,59 +1,28 @@
 # The solution of a sparse linear system by the multifrontal Cholesky factorization.
 #
 # Each front of the structure is filled with the tiles of the elements and with what its children
-# left. The rows of the factor `L` are held as lists that start from the last column, as in
-# `Linalg.Cholesky`: each new tile goes to the head, and nothing is written in place.
+# left. It is one array, which holds the lower triangle column after column, and the factor `L` is
+# written over it.
 
 import Element.{Element}
+import Flat
 import Linalg.Mat3.{Mat3}
 import Linalg.Vec3.{Vec3}
 import Std.Array
 import Std.Array.{Array}
-import Structure.{Cell, Front, Part, Pivot, Structure}
+import Structure
+import Structure.{Front, NOWHERE, Structure}
 import Table
 import Tile
-import Tile.{NoTile, ORIGIN, Tile, Tiles, ZERO}
+import Tile.{NoTile, ORIGIN, ZERO}
 
-## The numbers of a system: for each front, the sums that its cells ask for.
-pub opaque type System(structure: Structure, fronts: List[Filled])
-
-## The sums that the cells of one front ask for.
-pub opaque type Filled(columns: List[Column], loads: List[Vec3[Float]])
-
-# A column of tiles from the diagonal down. A row that is not there is 0. The numbers are fields of
-# the list itself, as in `Tile.Tiles`.
-enum Column {
-  End
-  Link(
-    row: Int,
-    m00: Float,
-    m01: Float,
-    m02: Float,
-    m10: Float,
-    m11: Float,
-    m12: Float,
-    m20: Float,
-    m21: Float,
-    m22: Float,
-    rest: Column,
-  )
-}
-
-fn link(row: Int, m: Mat3[Float], rest: Column) -> Column {
-  Link(
-    row:,
-    m00: m.m00,
-    m01: m.m01,
-    m02: m.m02,
-    m10: m.m10,
-    m11: m.m11,
-    m12: m.m12,
-    m20: m.m20,
-    m21: m.m21,
-    m22: m.m22,
-    rest:,
-  )
-}
+## The numbers of a system: what the elements add up to, where the structure puts it.
+pub opaque type System(
+  structure: Structure,
+  # The columns of the pivots of all fronts, and the right side by places.
+  tiles: Array[Mat3[Float]],
+  loads: Array[Vec3[Float]],
+)
 
 ## What came of solving a system.
 pub enum Outcome {
@@ -63,92 +32,344 @@ pub enum Outcome {
   Undetermined(Int)
 }
 
-## Puts the tiles and the vectors of the elements in place. `parts` are in the order of the `cliques`
-## that the structure was made from.
+## Puts the tiles and the vectors of the elements in place. `parts` are in the order of the
+## `cliques` that the structure was made from. A defect if they do not fit it.
 pub fn fill(structure: Structure, parts: List[Element]) -> System {
-  parts1 = Array.from_list(parts)
-  System(structure:, fronts: structure.fronts.map(|front| fill_front(front, parts1)))
-}
-
-## The same for one front.
-pub fn fill_front(front: Front, parts: Array[Element]) -> Filled {
-  Filled(
-    columns: front.pivots.map(|p| filled_column(p.cells, parts)),
-    loads: front.pivots.map(|p| sum_of_vectors(p.loads, parts, ORIGIN)),
+  count = structure.fronts.fold(0, |acc, f| acc + size(f))
+  System(
+    structure:,
+    tiles: sum_of_tiles(structure, parts, Flat.repeat(ZERO, count)),
+    loads: sum_of_vectors(
+      structure,
+      parts,
+      Flat.repeat(ORIGIN, structure.sizes.fold(0, |a, b| a + b)),
+    ),
   )
 }
 
-fn filled_column(cells: List[Cell], parts: Array[Element]) -> Column {
-  cells match {
-    []          -> End
-    [c, ..rest] -> link(c.row, sum_of_tiles(c.parts, parts, ZERO), filled_column(rest, parts))
-  }
+# The number of tiles in the columns of the pivots.
+fn size(f: Front) -> Int {
+  Tile.count(f.rows(), f.pivots)
 }
 
-fn sum_of_tiles(places: List[Part], parts: Array[Element], acc: Mat3[Float]) -> Mat3[Float] {
-  places match {
-    [] -> acc
-    [p, ..rest] -> {
-      q = part_at(parts, p)
-      t = element(q.tiles, p.index)
-      sum_of_tiles(rest, parts, if p.turned { acc.add(t.transpose()) } else { acc.add(t) })
+fn sum_of_tiles(
+  structure: Structure,
+  parts: List[Element],
+  tiles: Array[Mat3[Float]],
+) -> Array[Mat3[Float]] {
+  ends = structure.ends
+  targets = structure.targets
+  # `own` are the tiles of element `k - 1` that are left. They have the numbers from `at` to `end`.
+  # The vectors of element `k` have those from `begin` on.
+  loop go(rest: parts, own: [], k: 0, begin: 0, at: 0, end: 0, tiles:) {
+    own match {
+      [t, ..own1] -> {
+        target = if at < end { Flat.at(targets, at) } else { wrong_count() }
+        if target >= 0 {
+          sum = Flat.at(tiles, target).add(t)
+          go(rest, own1, k, begin, at + 1, end, Array.set(tiles, target, sum))
+        } else {
+          if target == NOWHERE {
+            go(rest, own1, k, begin, at + 1, end, tiles)
+          } else {
+            sum = Flat.at(tiles, Structure.turned(target)).add(t.transpose())
+            go(rest, own1, k, begin, at + 1, end, Array.set(tiles, Structure.turned(target), sum))
+          }
+        }
+      }
+      [] -> if at != end {
+        wrong_count()
+      } else {
+        rest match {
+          [p, ..rest1] -> {
+            count = ends.get(k) match {
+              Some(e) -> e - begin
+              None    -> wrong_count()
+            }
+            go(rest1, p.tiles, k + 1, begin + count, at, at + count * (count + 1) / 2, tiles)
+          }
+          [] -> if k == ends.size() { tiles } else { wrong_count() }
+        }
+      }
     }
   }
 }
 
-fn sum_of_vectors(places: List[Part], parts: Array[Element], acc: Vec3[Float]) -> Vec3[Float] {
-  places match {
-    [] -> acc
-    [p, ..rest] -> {
-      q = part_at(parts, p)
-      sum_of_vectors(rest, parts, acc.sub(element(q.vectors, p.index)))
+fn sum_of_vectors(
+  structure: Structure,
+  parts: List[Element],
+  loads: Array[Vec3[Float]],
+) -> Array[Vec3[Float]] {
+  ends = structure.ends
+  vectors = structure.vectors
+  loop go(rest: parts, own: [], k: 0, at: 0, end: 0, loads:) {
+    own match {
+      [v, ..own1] -> {
+        place = if at < end { Flat.at(vectors, at) } else { wrong_count() }
+        if place == NOWHERE {
+          go(rest, own1, k, at + 1, end, loads)
+        } else {
+          go(rest, own1, k, at + 1, end, Array.set(loads, place, Flat.at(loads, place).sub(v)))
+        }
+      }
+      [] -> if at != end {
+        wrong_count()
+      } else {
+        rest match {
+          [p, ..rest1] -> go(rest1, p.vectors, k + 1, at, Flat.at(ends, k), loads)
+          []           -> loads
+        }
+      }
     }
   }
 }
 
-fn part_at(parts: Array[Element], p: Part) -> Element {
-  parts.get(p.element) match {
-    Some(q) -> q
-    None    -> panic("Elimination.fill: there is no element #{p.element}")
+fn wrong_count[A]() -> A {
+  panic("Elimination.fill was given elements that do not fit the structure")
+}
+
+## A front after its elimination. `tiles` holds its lower triangle column after column. In the
+## columns of the pivots it is the factor `L`, with the inverse of each tile on the diagonal in its
+## place. The other columns are what is left for the parent. `loads` holds the solution of
+## `L * y = -g` in the rows of the pivots, and what is left of the right side in the others. The
+## fronts of a `Factor` hold only the columns and the rows of the pivots.
+pub opaque type Eliminated(
+  pivots: Int,
+  rows: Int,
+  tiles: Array[Mat3[Float]],
+  loads: Array[Vec3[Float]],
+)
+
+## What a front leaves for its parent. `places` are those of the rows below its pivots, in the order
+## that these have in the front.
+pub type Remainder(places: Array[Int], front: Eliminated)
+
+## What came of eliminating one front.
+pub enum Reduction {
+  Reduced(Eliminated)
+  ## The place of the row whose value is left open.
+  Stopped(Int)
+}
+
+## Eliminates the pivots of one front from `H + damping * diagonal(H)`, after adding what its
+## `children` left.
+pub fn eliminate_front(
+  system: System,
+  f: Front,
+  damping: Float,
+  children: List[Remainder],
+) -> Reduction {
+  rows = f.rows()
+  parts = children.map(|c| {
+    parent_rows = Flat.tabulate(c.places.size(), |i| f.row_at(Flat.at(c.places, i)))
+    Part(parent_rows:, front: c.front)
+  })
+  own = size(f)
+  tiles = Flat.tabulate(
+    rows * (rows + 1) / 2,
+    |i| if i < own { Flat.at(system.tiles, f.start + i) } else { ZERO },
+  )
+  factored(
+    rows,
+    f.pivots,
+    system.tiles,
+    f.start,
+    damping,
+    with_tiles(rows, own, parts, tiles),
+  ) match {
+    Found(tiles) -> {
+      sums = with_loads(parts, Flat.repeat(ORIGIN, rows))
+      right = Flat.tabulate(rows, |i| {
+        sum = Flat.at(sums, i)
+        if i < f.pivots { Flat.at(system.loads, f.first + i).add(sum) } else { sum }
+      })
+      loads = descended(rows, f.pivots, tiles, right)
+      Reduced(Eliminated(pivots: f.pivots, rows:, tiles:, loads:))
+    }
+    Singular(row) -> Stopped(f.first + row)
   }
 }
 
-fn element[A](xs: List[A], index: Int) -> A {
-  xs match {
-    [x, ..rest] -> if index == 0 { x } else { element(rest, index - 1) }
-    []          -> panic("Elimination.fill: an element has too few tiles or vectors")
+# What a child left, and the row of the parent for each row of it.
+type Part(parent_rows: Array[Int], front: Eliminated)
+
+# Adds what the children left. The first `own` tiles hold the numbers of the system. The others are
+# 0, so those of the first child can be taken as they are. On the JS target, a sum is an allocation.
+fn with_tiles(
+  rows: Int,
+  own: Int,
+  parts: List[Part],
+  tiles: Array[Mat3[Float]],
+) -> Array[Mat3[Float]] {
+  # The tile at `at` of a child is in its row `i` and column `j`, counted from the first ones below
+  # its pivots. The tiles from `filled` on are still 0.
+  loop go(
+    rest: parts,
+    parent_rows: Array.empty(),
+    from: Array.empty(),
+    i: 0,
+    j: 0,
+    at: 0,
+    filled: tiles.size(),
+    tiles:,
+  ) {
+    if j < parent_rows.size() {
+      (i1, j1) = if i + 1 < parent_rows.size() { (i + 1, j) } else { (j + 1, j + 1) }
+      row = Flat.at(parent_rows, i)
+      column = Flat.at(parent_rows, j)
+      to = Tile.position(rows, Int.max(row, column), Int.min(row, column))
+      left: Mat3[Float] = if row >= column {
+        Flat.at(from, at)
+      } else {
+        Flat.at(from, at).transpose()
+      }
+      sum = if to >= filled { left } else { Flat.at(tiles, to).add(left) }
+      go(rest, parent_rows, from, i1, j1, at + 1, filled, Array.set(tiles, to, sum))
+    } else {
+      rest match {
+        [p, ..rest1] -> {
+          e = p.front
+          filled1 = if at == 0 { own } else { tiles.size() }
+          go(rest1, p.parent_rows, e.tiles, 0, 0, Tile.count(e.rows, e.pivots), filled1, tiles)
+        }
+        [] -> tiles
+      }
+    }
   }
 }
 
-# A row of `L` that is not finished. `left` holds its tiles from the last column found to the first
-# of the front, and `load` what is left of the right side.
-type Row(place: Int, left: Tiles, load: Vec3[Float])
+fn with_loads(parts: List[Part], loads: Array[Vec3[Float]]) -> Array[Vec3[Float]] {
+  loop go(rest: parts, parent_rows: Array.empty(), from: Array.empty(), i: 0, at: 0, loads:) {
+    if i < parent_rows.size() {
+      row = Flat.at(parent_rows, i)
+      sum = Flat.at(loads, row).add(Flat.at(from, at))
+      go(rest, parent_rows, from, i + 1, at + 1, Array.set(loads, row, sum))
+    } else {
+      rest match {
+        [p, ..rest1] -> go(rest1, p.parent_rows, p.front.loads, 0, p.front.pivots, loads)
+        []           -> loads
+      }
+    }
+  }
+}
 
-# A finished row of `L`. `inverse` is the inverse of its diagonal tile, and `y` its element of the
-# solution of `L * y = -g`.
-type Finished(inverse: Mat3[Float], left: Tiles, y: Vec3[Float])
+enum Triangle {
+  Found(Array[Mat3[Float]])
+  # The row of the pivot whose value is left open.
+  Singular(Int)
+}
 
-## A front after its elimination: the rows of its pivots from the last to the first, and the others.
-pub opaque type Eliminated(pivots: List[Finished], below: List[Row])
+# Eliminates the pivots of a front. From each tile, the products of the finished tiles to the left
+# of it are taken, from the last pivot to the first: those in its row times those in the row with
+# the number of its column. In the column of a pivot, the tile on the diagonal then becomes the
+# inverse of its factor, and the tiles below it are multiplied by the transpose of that. The columns
+# of the pivots as the elements gave them, for the size of their diagonals, stand in `own` from
+# `start` on.
+#
+# The tiles are finished row after row, each row from the first column on. Column after column would
+# give the same numbers. But then each product would read from another part of the memory, and in a
+# front of some hundred rows that can take twice as long.
+fn factored(
+  rows: Int,
+  pivots: Int,
+  own: Array[Mat3[Float]],
+  start: Int,
+  damping: Float,
+  tiles: Array[Mat3[Float]],
+) -> Triangle {
+  # `a` holds the finished tiles of this row, and `left` those of each row above it. They stand in
+  # `tiles` too, but a list of them is read faster.
+  loop go(row: 0, column: 0, at: 0, a: NoTile, left: Flat.repeat(NoTile, rows), tiles:) {
+    if row == rows {
+      Found(tiles)
+    } else {
+      t = Flat.at(tiles, at)
+      if column < row {
+        c = Tile.subtract_products(t, a, Flat.at(left, column))
+        # Each column of the triangle is one tile shorter than the one before.
+        at1 = at + rows - column - 1
+        if column < pivots {
+          l = Tile.times_transposed_lower(c, Flat.at(tiles, Tile.position(rows, column, column)))
+          go(row, column + 1, at1, Tile.before(a, l), left, Array.set(tiles, at, l))
+        } else {
+          go(row, column + 1, at1, a, left, Array.set(tiles, at, c))
+        }
+      } else {
+        next = row + 1
+        if row < pivots {
+          given = Flat.at(own, start + at)
+          c = Tile.subtract_products(damped(t, given, damping), a, a)
+          Tile.inverse_factor(c, diagonal(given)) match {
+            Some(w) -> go(next, 0, next, NoTile, Array.set(left, row, a), Array.set(tiles, at, w))
+            None    -> Singular(row)
+          }
+        } else {
+          c = Tile.subtract_products(t, a, a)
+          go(next, 0, next, NoTile, Array.set(left, row, a), Array.set(tiles, at, c))
+        }
+      }
+    }
+  }
+}
 
-## What a front leaves for its parent: a column and an element of the right side for each row below
-## its pivots.
-pub opaque type Remainder(columns: List[Column], loads: List[Placed])
+fn diagonal(m: Mat3[Float]) -> Vec3[Float] {
+  Vec3(x: m.m00, y: m.m11, z: m.m22)
+}
 
-# An element of a vector.
-type Placed(place: Int, value: Vec3[Float])
+fn damped(m: Mat3[Float], own: Mat3[Float], damping: Float) -> Mat3[Float] {
+  Mat3(
+    m00: m.m00 + damping * own.m00,
+    m11: m.m11 + damping * own.m11,
+    m22: m.m22 + damping * own.m22,
+    ..m,
+  )
+}
+
+# Solves `L * y = loads` in the rows of the pivots, and takes the products with `y` from the others.
+fn descended(
+  rows: Int,
+  pivots: Int,
+  tiles: Array[Mat3[Float]],
+  loads: Array[Vec3[Float]],
+) -> Array[Vec3[Float]] {
+  loop go(row: 0, column: 0, at: 0, y: ORIGIN, loads:) {
+    if column == pivots {
+      loads
+    } else {
+      if row == rows {
+        go(column + 1, column + 1, at, y, loads)
+      } else {
+        m = Flat.at(tiles, at)
+        load = Flat.at(loads, row)
+        if row == column {
+          y1 = m.mul_vec(load)
+          go(row + 1, column, at + 1, y1, Array.set(loads, row, y1))
+        } else {
+          go(row + 1, column, at + 1, y, Array.set(loads, row, Tile.subtract_image(load, m, y)))
+        }
+      }
+    }
+  }
+}
 
 ## Solves `(H + damping * diagonal(H)) * x = -g`. Without damping, `x` is where the sum of the
 ## quadratic functions is least.
 pub fn solve(system: System, damping: Float) -> Outcome {
   factor(system, damping) match {
-    Factored(f) -> Solved(back(f.structure, f.fronts))
+    Factored(f) -> {
+      y = Array.concat(f.fronts.map(|e| e.loads).reverse())
+      Solved(by_unknowns(f.structure, back(f.structure.fronts.reverse().zip(f.fronts), y)))
+    }
     Stuck(tile) -> Undetermined(tile)
   }
 }
 
 ## The factor `L` of a system, which solves it for other right sides too.
-pub opaque type Factor(structure: Structure, fronts: List[Eliminated])
+pub opaque type Factor(
+  structure: Structure,
+  # The last front comes first.
+  fronts: List[Eliminated],
+)
 
 ## What came of factoring a system.
 pub enum Factoring {
@@ -159,584 +380,237 @@ pub enum Factoring {
 
 ## Factors `H + damping * diagonal(H)`.
 pub fn factor(system: System, damping: Float) -> Factoring {
-  eliminate(system.structure.fronts, system.fronts, damping, [], []) match {
-    Complete(fronts) -> Factored(Factor(structure: system.structure, fronts:))
-    Failed(place)    -> Stuck(system.structure.places.find_index(|p| p == place).or(0))
+  structure = system.structure
+  # `waiting` is what the fronts so far left, as far as it is not added into a parent yet.
+  loop go(rest: structure.fronts, waiting: [], done: []) {
+    rest match {
+      [] -> Factored(Factor(structure:, fronts: done))
+      [f, ..rest1] -> eliminate_front(system, f, damping, waiting.take(f.children)) match {
+        Reduced(e) -> {
+          waiting1 = [Remainder(places: f.below, front: e), ..waiting.drop(f.children)]
+          go(rest1, waiting1, [without_remainder(e), ..done])
+        }
+        Stopped(place) -> Stuck(Structure.places(structure).find_index(|p| p == place).or(0))
+      }
+    }
   }
 }
 
-## The solution of `H * x = right`, whose tiles are in the order of the unknowns. A defect if `right`
-## does not have as many tiles as the system.
+# What is left for the parent is not needed any more once the parent has added it. So the factor
+# does not hold on to it.
+fn without_remainder(e: Eliminated) -> Eliminated {
+  if e.pivots == e.rows {
+    e
+  } else {
+    Eliminated(
+      tiles: e.tiles.slice(0, Tile.count(e.rows, e.pivots)),
+      loads: e.loads.slice(0, e.pivots),
+      ..e,
+    )
+  }
+}
+
+## The solution of `H * x = right`, whose tiles are in the order of the unknowns. A defect if
+## `right` does not have as many tiles as the system.
 pub fn solve_for(f: Factor, right: List[Vec3[Float]]) -> List[Vec3[Float]] {
-  places = f.structure.places
+  places = Structure.places(f.structure)
   if right.length() != places.length() {
     panic("Elimination.solve_for was given #{right.length()} tiles for #{places.length()}")
   }
-  loads = places.zip(right).fold(
-    Table.repeat(ORIGIN, places.length()),
-    |t, (place, v)| Table.set(t, place, v),
-  )
-  back(f.structure, forward(f.structure.fronts, f.fronts.reverse(), loads, []))
-}
-
-# `L * y = b`, from the first front to the last. `loads` holds what is left of `b`.
-fn forward(
-  shapes: List[Front],
-  fronts: List[Eliminated],
-  loads: Array[Array[Vec3[Float]]],
-  done: List[Eliminated],
-) -> List[Eliminated] {
-  (shapes, fronts) match {
-    ([shape, ..shapes1], [front, ..fronts1]) -> {
-      size = shape.pivots.length()
-      own = shape.rows.take(size).map(|place| Table.at(loads, place))
-      (pivots, ys) = front.pivots.reverse().zip(own).fold(([], []), |(done, ys), (p, load)| {
-        y = p.inverse.mul_vec(subtract_images(load, p.left, ys))
-        ([Finished(y:, ..p), ..done], [y, ..ys])
-      })
-      loads1 = front.below.fold(
-        loads,
-        |t, r| Table.set(t, r.place, subtract_images(Table.at(t, r.place), r.left, ys)),
-      )
-      forward(shapes1, fronts1, loads1, [Eliminated(pivots:, ..front), ..done])
-    }
-    _ -> done
-  }
-}
-
-# `v` minus the products of the tiles and the elements of `ys` at the same position.
-fn subtract_images(v: Vec3[Float], left: Tiles, ys: List[Vec3[Float]]) -> Vec3[Float] {
-  left match {
-    NoTile -> v
-    Tile(m00, m01, m02, m10, m11, m12, m20, m21, m22, rest) -> ys match {
-      [y, ..ys1] -> {
-        m = Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:)
-        subtract_images(Tile.subtract_image(v, m, y), rest, ys1)
-      }
-      [] -> v
+  b = loop go(rest: places.zip(right), b: Flat.repeat(ORIGIN, places.length())) {
+    rest match {
+      [(place, v), ..rest1] -> go(rest1, Array.set(b, place, v))
+      []                    -> b
     }
   }
+  fronts = f.structure.fronts.zip(f.fronts.reverse())
+  by_unknowns(f.structure, back(fronts.reverse(), forward(fronts, b)))
 }
 
-# The solution in the order of the unknowns, from the fronts with their `y`.
-fn back(structure: Structure, fronts: List[Eliminated]) -> List[Vec3[Float]] {
-  found = Array.from_list(substitute(fronts, structure.fronts.reverse(), [[]], []))
-  structure.places.map(
-    |place| found.get(place) match {
-      Some(x) -> x
-      None    -> panic("Elimination.solve: there is no place #{place}")
-    },
-  )
+# What is given by places, in the order of the unknowns.
+fn by_unknowns(structure: Structure, x: Array[Vec3[Float]]) -> List[Vec3[Float]] {
+  Structure.places(structure).map(|place| Flat.at(x, place))
 }
 
-enum Factorization {
-  # The last front comes first.
-  Complete(List[Eliminated])
-  Failed(Int)
-}
+# The product that is next in a row or a column whose right side is not read yet.
+const UNREAD = -2
 
-fn eliminate(
-  fronts: List[Front],
-  filled: List[Filled],
-  damping: Float,
-  remainders: List[Remainder],
-  done: List[Eliminated],
-) -> Factorization {
-  (fronts, filled) match {
-    ([front, ..fronts1], [own, ..filled1]) -> {
-      (columns, loads, remainders1) = gathered(front.children, remainders, own.columns, [])
-      reduce(front, own, columns, loads, damping) match {
-        Reduced(eliminated, remainder) -> {
-          eliminate(fronts1, filled1, damping, [remainder, ..remainders1], [eliminated, ..done])
-        }
-        Stopped(place) -> Failed(place)
-      }
-    }
-    _ -> Complete(done)
-  }
-}
-
-## What came of eliminating one front.
-pub enum Reduction {
-  Reduced(Eliminated, Remainder)
-  ## The place of the row whose value is left open.
-  Stopped(Int)
-}
-
-## Eliminates one front, to which `remainders` are added.
-pub fn eliminate_front(front: Front, own: Filled, remainders: List[Remainder]) -> Reduction {
-  (columns, loads, _) = gathered(remainders.length(), remainders, own.columns, [])
-  reduce(front, own, columns, loads, 0.0)
-}
-
-fn reduce(
-  front: Front,
-  own: Filled,
-  columns: List[Column],
-  loads: List[Placed],
-  damping: Float,
-) -> Reduction {
-  rows = rows_from(front.rows, own.loads, loads)
-  pivot_columns(own.columns, columns, rows, damping, []) match {
-    Pivoted(pivots, columns1, below) -> {
-      remainder = Remainder(
-        columns: remaining(columns1, below),
-        loads: below.map(|r| Placed(place: r.place, value: r.load)),
-      )
-      Reduced(Eliminated(pivots:, below:), remainder)
-    }
-    Singular(place) -> Stopped(place)
-  }
-}
-
-## The remainder for an order of elimination in which its rows are at `places`, listed in the order
-## of the rows that it has now.
-pub fn rearranged(r: Remainder, places: List[Int]) -> Remainder {
-  if is_increasing(places) {
-    Remainder(
-      columns: renamed_columns(r.columns, places),
-      loads: r.loads.zip(places).map(|(l, place)| Placed(place:, ..l)),
-    )
-  } else {
-    size = places.length()
-    tiles = Array.from_list(r.columns.flat_map(tiles_of))
-    loads = r.loads.zip(places).map(|(l, place)| Placed(place:, ..l))
-    order = places.zip(List.range(0, size)).sort_by(|(a, _), (b, _)| Ord.compare(a, b))
-    Remainder(
-      columns: reordered_columns(order, size, tiles),
-      loads: loads.sort_by(|a, b| Ord.compare(a.place, b.place)),
-    )
-  }
-}
-
-fn is_increasing(places: List[Int]) -> Bool {
-  places match {
-    [a, b, ..rest] -> a < b && is_increasing([b, ..rest])
-    _              -> True
-  }
-}
-
-# A remainder has a tile in every row, so the names of the rows alone tell where its tiles go.
-fn renamed_columns(columns: List[Column], places: List[Int]) -> List[Column] {
-  columns match {
-    []          -> []
-    [c, ..rest] -> [renamed(c, places), ..renamed_columns(rest, places.drop(1))]
-  }
-}
-
-fn renamed(column: Column, places: List[Int]) -> Column {
-  places match {
-    [] -> End
-    [row, ..places1] -> column match {
-      Link(_, m00, m01, m02, m10, m11, m12, m20, m21, m22, rest) -> {
-        Link(row, m00, m01, m02, m10, m11, m12, m20, m21, m22, renamed(rest, places1))
-      }
-      End -> End
-    }
-  }
-}
-
-fn tiles_of(column: Column) -> List[Mat3[Float]] {
-  column match {
-    Link(_, m00, m01, m02, m10, m11, m12, m20, m21, m22, rest) -> {
-      [Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:), ..tiles_of(rest)]
-    }
-    End -> []
-  }
-}
-
-# `order` lists the new places in increasing order, each with the index of its row in `tiles`, which
-# holds the lower triangle column after column.
-fn reordered_columns(
-  order: List[(Int, Int)],
-  size: Int,
-  tiles: Array[Mat3[Float]],
-) -> List[Column] {
-  order match {
-    [] -> []
-    [(_, column), ..rest] -> {
-      [reordered_column(order, column, size, tiles), ..reordered_columns(rest, size, tiles)]
-    }
-  }
-}
-
-fn reordered_column(
-  order: List[(Int, Int)],
-  column: Int,
-  size: Int,
-  tiles: Array[Mat3[Float]],
-) -> Column {
-  order match {
-    [] -> End
-    [(place, row), ..rest] -> {
-      t = if row >= column {
-        lower(tiles, size, row, column)
+# Solves `L * y = b`, from the first front to the last. Both are by places, and `y` is written over
+# `b`. `descended` takes the products from a row in the other order, from the first to the last. So
+# the rounding differs, and neither can stand in for the other.
+fn forward(fronts: List[(Front, Eliminated)], b: Array[Vec3[Float]]) -> Array[Vec3[Float]] {
+  # `v` is what is left of the right side in a row, before the product in column `k` is taken from
+  # it. In this column, the tile of row `i` stands at `left + i`. `k` is -1 when all products are
+  # taken.
+  loop go(rest: fronts, row: 0, k: UNREAD, left: 0, v: ORIGIN, y: b) {
+    rest match {
+      [] -> y
+      [(f, e), ..rest1] -> if k >= 0 {
+        v1 = Tile.subtract_image(v, Flat.at(e.tiles, left + row), Flat.at(y, f.first + k))
+        go(rest, row, k - 1, left - (e.rows - k), v1, y)
       } else {
-        lower(tiles, size, column, row).transpose()
-      }
-      link(place, t, reordered_column(rest, column, size, tiles))
-    }
-  }
-}
-
-fn lower(tiles: Array[Mat3[Float]], size: Int, row: Int, column: Int) -> Mat3[Float] {
-  tiles.get(column * size - column * (column + 1) / 2 + row) match {
-    Some(t) -> t
-    None    -> panic("Elimination: a remainder has no tile at #{row}, #{column}")
-  }
-}
-
-# Adds up what the children left.
-fn gathered(
-  children: Int,
-  remainders: List[Remainder],
-  columns: List[Column],
-  loads: List[Placed],
-) -> (List[Column], List[Placed], List[Remainder]) {
-  if children == 0 {
-    (columns, loads, remainders)
-  } else {
-    remainders match {
-      [r, ..rest] -> gathered(
-        children - 1,
-        rest,
-        add_columns(columns, r.columns),
-        add_loads(loads, r.loads),
-      )
-      [] -> (columns, loads, [])
-    }
-  }
-}
-
-fn add_columns(a: List[Column], b: List[Column]) -> List[Column] {
-  a match {
-    [] -> b
-    [x, ..a1] -> b match {
-      [] -> a
-      [y, ..b1] -> {
-        i = first_row(x)
-        j = first_row(y)
-        if i == j {
-          [add_tiles(x, y), ..add_columns(a1, b1)]
+        if row == e.rows {
+          go(rest1, 0, UNREAD, 0, v, y)
         } else {
-          if i < j { [x, ..add_columns(a1, b)] } else { [y, ..add_columns(a, b1)] }
+          place = if row < f.pivots { f.first + row } else { Flat.at(f.below, row - f.pivots) }
+          if k == UNREAD {
+            last = Int.min(row, f.pivots) - 1
+            go(rest, row, last, Tile.position(e.rows, 0, last), Flat.at(y, place), y)
+          } else {
+            v1 = if row < f.pivots { inverse_at(e, row).mul_vec(v) } else { v }
+            go(rest, row + 1, UNREAD, 0, v, Array.set(y, place, v1))
+          }
         }
       }
     }
   }
 }
 
-fn first_row(c: Column) -> Int {
-  c match {
-    Link(row, _, _, _, _, _, _, _, _, _, _) -> row
-    End                                     -> -1
-  }
+# The inverse of the tile of `L` on the diagonal.
+fn inverse_at(e: Eliminated, pivot: Int) -> Mat3[Float] {
+  Flat.at(e.tiles, Tile.position(e.rows, pivot, pivot))
 }
 
-fn add_tiles(a: Column, b: Column) -> Column {
-  a match {
-    End -> b
-    Link(i, a00, a01, a02, a10, a11, a12, a20, a21, a22, a_rest) -> b match {
-      End -> a
-      Link(j, b00, b01, b02, b10, b11, b12, b20, b21, b22, b_rest) -> if i == j {
-        Link(
-          row: i,
-          m00: a00 + b00,
-          m01: a01 + b01,
-          m02: a02 + b02,
-          m10: a10 + b10,
-          m11: a11 + b11,
-          m12: a12 + b12,
-          m20: a20 + b20,
-          m21: a21 + b21,
-          m22: a22 + b22,
-          rest: add_tiles(a_rest, b_rest),
-        )
+# Solves `transpose(L) * x = y`, from the last front, which comes first in the list, to the first.
+# Both are by places, and `x` is written over `y`.
+fn back(fronts: List[(Front, Eliminated)], y: Array[Vec3[Float]]) -> Array[Vec3[Float]] {
+  # The columns of a front go from the last pivot to the first, and `solved` counts those that are
+  # done. `v` is what is left of the right side in a column, before the product number `k` is taken
+  # from it. The products are with the rows below the pivots from the first to the last, and then
+  # with those of the pivots from the last to the first.
+  loop go(rest: fronts, solved: 0, k: UNREAD, v: ORIGIN, x: y) {
+    rest match {
+      [] -> x
+      [(f, e), ..rest1] -> if solved == f.pivots {
+        go(rest1, 0, UNREAD, v, x)
       } else {
-        if i < j {
-          Link(i, a00, a01, a02, a10, a11, a12, a20, a21, a22, add_tiles(a_rest, b))
+        column = f.pivots - 1 - solved
+        if k == UNREAD {
+          go(rest, solved, 0, Flat.at(x, f.first + column), x)
         } else {
-          Link(j, b00, b01, b02, b10, b11, b12, b20, b21, b22, add_tiles(a, b_rest))
+          left = Tile.position(e.rows, 0, column)
+          if k == e.rows - 1 - column {
+            x1 = Flat.at(e.tiles, left + column).transpose().mul_vec(v)
+            go(rest, solved + 1, UNREAD, v, Array.set(x, f.first + column, x1))
+          } else {
+            is_below = k < e.rows - f.pivots
+            row = if is_below { f.pivots + k } else { e.rows - 1 - k }
+            place = if is_below { Flat.at(f.below, k) } else { f.first + row }
+            v1 = Tile.subtract_transposed_image(v, Flat.at(e.tiles, left + row), Flat.at(x, place))
+            go(rest, solved, k + 1, v1, x)
+          }
         }
       }
     }
   }
 }
 
-fn add_loads(a: List[Placed], b: List[Placed]) -> List[Placed] {
-  a match {
-    [] -> b
-    [x, ..a1] -> b match {
-      [] -> a
-      [y, ..b1] -> if x.place == y.place {
-        [Placed(place: x.place, value: x.value.add(y.value)), ..add_loads(a1, b1)]
-      } else {
-        if x.place < y.place { [x, ..add_loads(a1, b)] } else { [y, ..add_loads(a, b1)] }
-      }
-    }
-  }
-}
-
-# `own` are the loads of the pivots, which are the first rows, and `loads` those of the children.
-fn rows_from(places: List[Int], own: List[Vec3[Float]], loads: List[Placed]) -> List[Row] {
-  places match {
-    [] -> []
-    [place, ..places1] -> {
-      (x, own1) = own match {
-        [v, ..vs] -> (v, vs)
-        []        -> (ORIGIN, [])
-      }
-      loads match {
-        [l, ..loads1] where l.place == place -> {
-          [Row(place:, left: NoTile, load: x.add(l.value)), ..rows_from(places1, own1, loads1)]
+## The elements of the solution at the pivots of a front, first to last. The element for row `i`
+## below the pivots is found in `values` at `below[i]`.
+pub fn substitute_front(
+  e: Eliminated,
+  below: Array[Int],
+  values: Array[Array[Vec3[Float]]],
+) -> Array[Vec3[Float]] {
+  rows = e.rows
+  pivots = e.pivots
+  tiles = e.tiles
+  # `transpose(L) * x = y`, from the last pivot to the first.
+  loop go(column: pivots - 1, x: e.loads.slice(0, pivots)) {
+    if column < 0 {
+      x
+    } else {
+      left = Tile.position(rows, 0, column)
+      v = loop beyond(row: pivots, v: Flat.at(x, column)) {
+        if row == rows {
+          v
+        } else {
+          x1 = Table.at(values, Flat.at(below, row - pivots))
+          beyond(row + 1, Tile.subtract_transposed_image(v, Flat.at(tiles, left + row), x1))
         }
-        _ -> [Row(place:, left: NoTile, load: x), ..rows_from(places1, own1, loads)]
       }
-    }
-  }
-}
-
-enum Pivoting {
-  # The finished rows, the last one first, and the columns and rows that are left.
-  Pivoted(List[Finished], List[Column], List[Row])
-  Singular(Int)
-}
-
-# `own` are the columns of the pivots as the elements gave them, for the size of their diagonals.
-fn pivot_columns(
-  own: List[Column],
-  columns: List[Column],
-  rows: List[Row],
-  damping: Float,
-  done: List[Finished],
-) -> Pivoting {
-  (own, columns, rows) match {
-    (
-      [Link(_, x, _, _, _, y, _, _, _, z, _), ..own1],
-      [Link(_, m00, m01, m02, m10, m11, m12, m20, m21, m22, below), ..columns1],
-      [top, ..rows1],
-    ) -> {
-      scale = Vec3(x:, y:, z:)
-      block = Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:)
-      diagonal = Tile.subtract_products(damped(block, scale, damping), top.left, top.left)
-      Tile.inverse_factor(diagonal, scale) match {
-        Some(inverse) -> {
-          y = inverse.mul_vec(top.load)
-          rows2 = extended(below, rows1, top.left, inverse, y)
-          pivot_columns(
-            own1,
-            columns1,
-            rows2,
-            damping,
-            [Finished(inverse:, left: top.left, y:), ..done],
-          )
+      v1 = loop within(row: pivots - 1, v:) {
+        if row == column {
+          v
+        } else {
+          x1 = Flat.at(x, row)
+          within(row - 1, Tile.subtract_transposed_image(v, Flat.at(tiles, left + row), x1))
         }
-        None -> Singular(top.place)
       }
-    }
-    _ -> Pivoted(done, columns, rows)
-  }
-}
-
-fn damped(m: Mat3[Float], scale: Vec3[Float], damping: Float) -> Mat3[Float] {
-  Mat3(
-    m00: m.m00 + damping * scale.x,
-    m11: m.m11 + damping * scale.y,
-    m22: m.m22 + damping * scale.z,
-    ..m,
-  )
-}
-
-# Finds the tile of `L` of each row in the column whose diagonal was just finished.
-fn extended(
-  column: Column,
-  rows: List[Row],
-  top: Tiles,
-  inverse: Mat3[Float],
-  y: Vec3[Float],
-) -> List[Row] {
-  rows match {
-    [] -> []
-    [r, ..rows1] -> column match {
-      Link(row, m00, m01, m02, m10, m11, m12, m20, m21, m22, rest) where row == r.place -> {
-        block = Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:)
-        [extended_row(block, r, top, inverse, y), ..extended(rest, rows1, top, inverse, y)]
-      }
-      _ -> [extended_row(ZERO, r, top, inverse, y), ..extended(column, rows1, top, inverse, y)]
+      own = Flat.at(tiles, left + column).transpose().mul_vec(v1)
+      go(column - 1, Array.set(x, column, own))
     }
   }
 }
 
-fn extended_row(
-  block: Mat3[Float],
-  r: Row,
-  top: Tiles,
-  inverse: Mat3[Float],
-  y: Vec3[Float],
-) -> Row {
-  l = Tile.times_transposed_lower(Tile.subtract_products(block, r.left, top), inverse)
-  Row(place: r.place, left: Tile.before(r.left, l), load: Tile.subtract_image(r.load, l, y))
-}
-
-# The columns that no pivot stands in, less what the pivots took from them.
-fn remaining(columns: List[Column], rows: List[Row]) -> List[Column] {
-  rows match {
-    [] -> []
-    [top, ..rows1] -> columns match {
-      [c, ..columns1] where first_row(c) == top.place -> {
-        [remaining_column(c, rows, top.left), ..remaining(columns1, rows1)]
-      }
-      _ -> [remaining_column(End, rows, top.left), ..remaining(columns, rows1)]
-    }
-  }
-}
-
-fn remaining_column(column: Column, rows: List[Row], top: Tiles) -> Column {
-  rows match {
-    [] -> End
-    [r, ..rows1] -> column match {
-      Link(row, m00, m01, m02, m10, m11, m12, m20, m21, m22, rest) where row == r.place -> {
-        block = Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:)
-        link(row, Tile.subtract_products(block, r.left, top), remaining_column(rest, rows1, top))
-      }
-      _ -> {
-        block = Tile.subtract_products(ZERO, r.left, top)
-        link(r.place, block, remaining_column(column, rows1, top))
-      }
-    }
-  }
-}
-
-# `transpose(L) * x = y`, from the last front to the first. `known` holds, for each front to come,
-# the elements of `x` in the rows of its parent. `x` is gathered from its last element.
-fn substitute(
-  fronts: List[Eliminated],
-  shapes: List[Front],
-  known: List[List[Placed]],
-  x: List[Vec3[Float]],
-) -> List[Vec3[Float]] {
-  (fronts, shapes) match {
-    ([front, ..fronts1], [shape, ..shapes1]) -> {
-      (above, known1) = known match {
-        [k, ..rest] -> (k, rest)
-        []          -> ([], [])
-      }
-      (below, ys) = known_rows(front.below, above, front.pivots.map(|p| p.y), [])
-      (own, x1) = substitute_pivots(front.pivots, ys, place_of_last(shape), below.reverse(), x)
-      substitute(fronts1, shapes1, repeated(own, shape.children, known1), x1)
-    }
-    _ -> x
-  }
-}
-
-fn place_of_last(shape: Front) -> Int {
-  shape.rows.head().or(0) + shape.pivots.length() - 1
-}
-
-fn repeated[A](value: A, count: Int, rest: List[A]) -> List[A] {
-  if count == 0 { rest } else { repeated(value, count - 1, [value, ..rest]) }
-}
-
-# Takes the elements of `x` that the rows below the pivots stand for, the last one first, and
-# subtracts their products from the right sides `ys` of the pivots.
-fn known_rows(
-  rows: List[Row],
-  above: List[Placed],
-  ys: List[Vec3[Float]],
-  acc: List[Placed],
-) -> (List[Placed], List[Vec3[Float]]) {
-  rows match {
-    [] -> (acc, ys)
-    [r, ..rows1] -> above match {
-      [] -> (acc, ys)
-      [a, ..above1] -> if r.place == a.place {
-        known_rows(rows1, above1, subtract_row(ys, r.left, a.value), [a, ..acc])
-      } else {
-        known_rows(rows, above1, ys, acc)
-      }
-    }
-  }
-}
-
-fn subtract_row(ys: List[Vec3[Float]], left: Tiles, x: Vec3[Float]) -> List[Vec3[Float]] {
-  ys match {
-    [] -> []
-    [y, ..ys1] -> left match {
-      NoTile -> ys
-      Tile(m00, m01, m02, m10, m11, m12, m20, m21, m22, rest) -> {
-        l = Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:)
-        [Tile.subtract_transposed_image(y, l, x), ..subtract_row(ys1, rest, x)]
-      }
-    }
-  }
-}
-
-fn substitute_pivots(
-  pivots: List[Finished],
-  ys: List[Vec3[Float]],
-  place: Int,
-  own: List[Placed],
-  x: List[Vec3[Float]],
-) -> (List[Placed], List[Vec3[Float]]) {
-  (pivots, ys) match {
-    ([p, ..pivots1], [y, ..ys1]) -> {
-      value = p.inverse.transpose().mul_vec(y)
-      ys2 = subtract_row(ys1, p.left, value)
-      substitute_pivots(pivots1, ys2, place - 1, [Placed(place:, value:), ..own], [value, ..x])
-    }
-    _ -> (own, x)
-  }
-}
-
-## The elements of the solution at the pivots of a front, first to last, when `below` holds those in
-## its other rows.
-pub fn substitute_front(front: Eliminated, below: List[Vec3[Float]]) -> List[Vec3[Float]] {
-  ys = subtract_rows(front.pivots.map(|p| p.y), front.below, below)
-  substitute_values(front.pivots, ys, [])
-}
-
-fn subtract_rows(
-  ys: List[Vec3[Float]],
-  rows: List[Row],
-  below: List[Vec3[Float]],
-) -> List[Vec3[Float]] {
-  rows match {
-    [] -> ys
-    [r, ..rows1] -> below match {
-      [x, ..below1] -> subtract_rows(subtract_row(ys, r.left, x), rows1, below1)
-      []            -> ys
-    }
-  }
-}
-
-fn substitute_values(
-  pivots: List[Finished],
-  ys: List[Vec3[Float]],
-  own: List[Vec3[Float]],
-) -> List[Vec3[Float]] {
-  pivots match {
-    [] -> own
-    [p, ..pivots1] -> ys match {
-      [y, ..ys1] -> {
-        value = p.inverse.transpose().mul_vec(y)
-        substitute_values(pivots1, subtract_row(ys1, p.left, value), [value, ..own])
-      }
-      [] -> own
-    }
-  }
-}
-
-## Solves `L * y = b` in the rows of one front, for a `b` that is a column of tiles. `pivots` and
-## `below` are the transposed tiles of `b` in its rows. Gives the transposed tiles of `y` from the
-## last pivot to the first, and what is left of `below` for the parent.
+## Solves `L * y = b` in the rows of one front, for a `b` that is a column of tiles. `right` holds
+## the transposed tiles of `b` in its rows. Gives the transposed tiles of `y` in the rows of the
+## pivots, and what is left of `b` in the others.
 pub fn descend_front(
-  front: Eliminated,
-  pivots: List[Mat3[Float]],
-  below: List[Mat3[Float]],
-) -> (Tiles, List[Mat3[Float]]) {
+  e: Eliminated,
+  right: Array[Mat3[Float]],
+) -> (Array[Mat3[Float]], Array[Mat3[Float]]) {
   # The transposed `y` is found as one more row of `L` would be.
-  y = front.pivots.reverse().zip(pivots).fold(NoTile, |acc, (p, b)| {
-    Tile.before(acc, Tile.times_transposed_lower(Tile.subtract_products(b, acc, p.left), p.inverse))
+  y = loop go(row: 0, y: right.slice(0, e.pivots)) {
+    if row == e.pivots {
+      y
+    } else {
+      c = reduced_tile(e, row, row, y, Flat.at(y, row))
+      go(row + 1, Array.set(y, row, Tile.times_transposed_lower(c, inverse_at(e, row))))
+    }
+  }
+  below = Flat.tabulate(e.rows - e.pivots, |i| {
+    row = e.pivots + i
+    reduced_tile(e, row, e.pivots, y, Flat.at(right, row))
   })
-  (y, front.below.zip(below).map(|(r, b)| Tile.subtract_products(b, y, r.left)))
+  (y, below)
+}
+
+# `c` without the products of the first `count` tiles of `y` with the transposed ones of a row of
+# `L`. They are taken away from the last to the first, two in one step, as
+# `Tile.subtract_products` does it.
+fn reduced_tile(
+  e: Eliminated,
+  row: Int,
+  count: Int,
+  y: Array[Mat3[Float]],
+  c: Mat3[Float],
+) -> Mat3[Float] {
+  tiles = e.tiles
+  loop go(k: count - 1, left: Tile.position(e.rows, 0, count - 1), c:) {
+    if k < 0 {
+      c
+    } else {
+      a = Flat.at(y, k)
+      b = Flat.at(tiles, left + row)
+      m00 = c.m00 - a.m00 * b.m00 - a.m01 * b.m01 - a.m02 * b.m02
+      m01 = c.m01 - a.m00 * b.m10 - a.m01 * b.m11 - a.m02 * b.m12
+      m02 = c.m02 - a.m00 * b.m20 - a.m01 * b.m21 - a.m02 * b.m22
+      m10 = c.m10 - a.m10 * b.m00 - a.m11 * b.m01 - a.m12 * b.m02
+      m11 = c.m11 - a.m10 * b.m10 - a.m11 * b.m11 - a.m12 * b.m12
+      m12 = c.m12 - a.m10 * b.m20 - a.m11 * b.m21 - a.m12 * b.m22
+      m20 = c.m20 - a.m20 * b.m00 - a.m21 * b.m01 - a.m22 * b.m02
+      m21 = c.m21 - a.m20 * b.m10 - a.m21 * b.m11 - a.m22 * b.m12
+      m22 = c.m22 - a.m20 * b.m20 - a.m21 * b.m21 - a.m22 * b.m22
+      if k == 0 {
+        Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:)
+      } else {
+        next = left - (e.rows - k)
+        u = Flat.at(y, k - 1)
+        w = Flat.at(tiles, next + row)
+        c1 = Mat3(
+          m00: m00 - u.m00 * w.m00 - u.m01 * w.m01 - u.m02 * w.m02,
+          m01: m01 - u.m00 * w.m10 - u.m01 * w.m11 - u.m02 * w.m12,
+          m02: m02 - u.m00 * w.m20 - u.m01 * w.m21 - u.m02 * w.m22,
+          m10: m10 - u.m10 * w.m00 - u.m11 * w.m01 - u.m12 * w.m02,
+          m11: m11 - u.m10 * w.m10 - u.m11 * w.m11 - u.m12 * w.m12,
+          m12: m12 - u.m10 * w.m20 - u.m11 * w.m21 - u.m12 * w.m22,
+          m20: m20 - u.m20 * w.m00 - u.m21 * w.m01 - u.m22 * w.m02,
+          m21: m21 - u.m20 * w.m10 - u.m21 * w.m11 - u.m22 * w.m12,
+          m22: m22 - u.m20 * w.m20 - u.m21 * w.m21 - u.m22 * w.m22,
+        )
+        go(k - 2, next - (e.rows - k + 1), c1)
+      }
+    }
+  }
 }

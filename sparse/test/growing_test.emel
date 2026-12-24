@@ -126,6 +126,44 @@ fn agrees_with_the_whole_system_after_each_step() {
   ()
 }
 
+# Points that are seen from about half of the poses each. The poses come first.
+fn sightings(poses: Int, points: Int) -> List[(List[Int], Element)] {
+  all = List.range(0, poses + points).map(|u| [u])
+  pairs = List.range(0, points).flat_map(
+    |j| List.range(0, poses).filter(|i| (3 * i + 5 * j) % 7 < 4).map(|i| [i, poses + j]),
+  )
+  all.append(pairs).enumerate().map(|(k, clique)| (clique, element(900 + k, clique)))
+}
+
+@test
+fn gives_the_same_last_digits_on_all_targets() {
+  # They depend on the order in which things are added up. So other digits mean that this order has
+  # changed.
+  parts = sightings(6, 12)
+  assert whole(parts, 18).take(1)
+    == [Vec3(x: 0.06200782623653931, y: -0.0015933316865622965, z: -0.09324529440507129)]
+  # The last elements come later.
+  s = solved(
+    Growing.empty().with_unknowns(List.range(0, 18).map(size_of)).with_elements(parts.take(40)),
+    0.0,
+  )
+  s1 = solved(s.with_elements(parts.drop(40)), 0.0)
+  assert Growing.value(s1, 0)
+    == [Vec3(x: 0.062007826236539325, y: -0.0015933316865622766, z: -0.09324529440507129)]
+  corner = Growing.inverse_blocks(s1, [8, 17]).get(0).and_then(|r| r.get(2)).or(Mat3.identity())
+  assert corner.mul_vec(Vec3(x: 1.0, y: 0.0, z: 0.0))
+    == Vec3(x: -0.000009783054957110468, y: 0.00001147149808404993, z: -0.000012726960683666115)
+  # The last unknowns come later too.
+  (first, later) = parts.partition(|(clique, _)| clique.all(|u| u < 14))
+  s2 = solved(
+    Growing.empty().with_unknowns(List.range(0, 14).map(size_of)).with_elements(first),
+    0.0,
+  )
+  s3 = solved(s2.with_unknowns(List.range(14, 18).map(size_of)).with_elements(later), 0.0)
+  assert Growing.value(s3, 0)
+    == [Vec3(x: 0.06200782623653933, y: -0.001593331686562274, z: -0.09324529440507129)]
+}
+
 @test
 fn takes_other_numbers_for_an_element() {
   (s, parts) = after_all()
@@ -220,6 +258,22 @@ fn blocks_of_the_inverse_agree_with_the_dense_one() {
   )
 }
 
+@test
+fn blocks_of_the_inverse_after_a_change_at_any_place() {
+  # The change makes some fronts new and leaves others. What was a parent may be a root now.
+  s = solved(chain(40, 0.0), 0.0)
+  List.range(0, 40).each(|k| {
+    added = [([k], pull(1.0))]
+    changed = solved(s.with_elements(added), 0.0).inverse_blocks([0, k])
+    expected = solved(chain(40, 0.0).with_elements(added), 0.0).inverse_blocks([0, k])
+    changed.flatten().zip(expected.flatten()).each(|(a, b)| {
+      List.range(0, 9).each(|i| {
+        assert Float.abs(number(a, i / 3, i % 3) - number(b, i / 3, i % 3)) < 1.0e-12
+      })
+    })
+  })
+}
+
 fn number(m: Mat3[Float], i: Int, j: Int) -> Float {
   unit = |k: Int| if k == j { 1.0 } else { 0.0 }
   v = m.mul_vec(Vec3(x: unit(0), y: unit(1), z: unit(2)))
@@ -259,9 +313,129 @@ fn a_smaller_limit_finds_what_a_larger_one_left() {
 fn finds_the_values_that_were_cleared() {
   s = solved(chain(40, 1.0), 0.0)
   assert are_all(s, 1.0)
+  assert Growing.value(s.cleared([0]), 0) == [Vec3.zero()]
   assert are_all(solved(s.cleared([0]), 0.0), 1.0)
   assert are_all(solved(s.cleared(List.range(5, 40)), 0.0), 1.0)
-  # The new values are 0 too, but not those that the others were found with.
-  middle = List.range(10, 31)
-  assert are_all(solved(s.cleared(middle).with_replaced([(0, pull(0.0))]), 0.0), 0.0)
+  # The new values are 0 too, but not those that the others were found with. This must not depend on
+  # where the fronts begin.
+  List.range(1, 20).each(|first| {
+    middle = List.range(first, 31)
+    assert are_all(solved(s.cleared(middle).with_replaced([(0, pull(0.0))]), 0.0), 0.0)
+  })
+}
+
+@test
+fn takes_changes_one_after_the_other() {
+  (s, parts) = after_all()
+  new = [[3, 11], [6, 8]].enumerate().map(|(i, c)| (c, element(700 + i, c)))
+  s1 = new.fold(s, |s1, e| Growing.with_elements(s1, [e]))
+  assert difference(values(solved(s1, 0.0)), whole(parts.append(new), Growing.size(s))) < 1.0e-12
+  # The same for elements with other numbers and for values that are cleared.
+  changed = [2, 9].map(|i| {
+    (clique, _) = parts.get(i).or(([], Element(tiles: [], vectors: [])))
+    (i, element(1000 + i, clique))
+  })
+  parts1 = parts.enumerate().map(|(i, (clique, old))| {
+    (clique, changed.find(|(j, _)| j == i).map(|(_, new)| new).or(old))
+  })
+  s2 = changed.fold(s, |s2, c| Growing.with_replaced(s2, [c]).cleared([0]))
+  assert difference(values(solved(s2, 0.0)), whole(parts1, Growing.size(s))) < 1.0e-12
+}
+
+@test
+fn finds_the_values_of_all_that_is_eliminated_again() {
+  (s, _) = after_all()
+  # Twice with the same limit, which no change is over.
+  (s1, _) = grown(s, Step(sizes: [size_of(18)], cliques: [[17, 18]]), 60)
+  (s2, _) = grown(solved(s1, 1.0e9), Step(sizes: [size_of(19)], cliques: [[18, 19]]), 61)
+  near = solved(s2, 1.0e9)
+  exact = solved(s2, 0.0)
+  moved = Growing.moved_over(near, -1.0)
+  assert moved.any(|u| u == 19)
+  List.range(0, 20).each(|u| {
+    now = if moved.any(|v| v == u) { exact } else { s2 }
+    assert Growing.value(near, u) == Growing.value(now, u)
+  })
+}
+
+@test
+fn lists_what_moved_and_is_over_the_limit() {
+  s = solved(chain(40, 0.0), 0.0)
+  # All values are found again, and they are the same.
+  assert Growing.moved_over(solved(s.with_replaced([(0, pull(0.0))]), 0.0), -1.0) == []
+  one = solved(Growing.empty().with_unknowns([1]).with_elements([([0], pull(1.0))]), 0.0)
+  assert Growing.moved_over(one, 0.5) == [0]
+  assert Growing.moved_over(one, 1.0) == []
+  # Both tiles of an unknown moved, and it is listed once.
+  two = solved(Growing.empty().with_unknowns([2]).with_elements([([0], block(2, 1.0, 1.0))]), 0.0)
+  assert Growing.moved_over(two, 0.5) == [0]
+}
+
+@test
+fn sees_a_change_in_each_direction() {
+  s = solved(chain(40, 0.0), 0.0)
+  units = [Vec3(x: 1.0, y: 0.0, z: 0.0), Vec3(x: 0.0, y: 1.0, z: 0.0), Vec3(x: 0.0, y: 0.0, z: 1.0)]
+  units.each(|to| {
+    pulled = Element(tiles: [Mat3.identity()], vectors: [to.scale(-1.0)])
+    found = values(solved(s.with_replaced([(0, pulled)]), 0.5))
+    assert found.all(|v| v.sub(to).norm() < 1.0e-13)
+  })
+}
+
+@test
+fn a_smaller_limit_looks_at_all_that_is_not_tied() {
+  # Two chains with nothing between them.
+  springs = List.range(41, 80).map(|i| ([i - 1, i], spring()))
+  s = solved(
+    chain(40, 0.0).with_unknowns(List.range(0, 40).map(|_| 1)).with_elements(
+      [([60], pull(0.0)), ..springs],
+    ),
+    0.0,
+  )
+  left = solved(s.with_replaced([(0, pull(1.0)), (40, pull(1.0))]), 1000.0)
+  assert !are_all(left, 1.0)
+  assert are_all(solved(left, 0.0), 1.0)
+}
+
+@test
+fn eliminates_last_what_was_touched() {
+  s = solved(chain(40, 0.0), 1000.0)
+  s1 = solved(s.with_elements([([10], pull(1.0)), ([30], pull(1.0))]), 1000.0)
+  # The next element at the same place takes away few fronts, and only these get new values.
+  s2 = solved(s1.with_elements([([30], pull(1.0))]), 1000.0)
+  assert Growing.moved_over(s2, -1.0).length() < 10
+}
+
+# Springs between each two of `count` tiles, and one from each to `x` that is `hold` times as
+# strong.
+fn block(count: Int, hold: Float, x: Float) -> Element {
+  one: Mat3[Float] = Mat3.identity()
+  own = Float.from_int(count - 1) + hold
+  tiles = List.range(0, count).flat_map(
+    |i| List.range(0, i + 1).map(|j| one.scale(if i == j { own } else { -1.0 })),
+  )
+  Element(tiles:, vectors: List.range(0, count).map(|_| Vec3(x: -x * hold, y: 0.0, z: 0.0)))
+}
+
+@test
+fn looks_below_what_keeps_its_values() {
+  # 0 is tied to 1, which is held in its place, and to 2, which moves. With the six tiles of 3 and
+  # of 4, the three are eliminated in fronts of their own. This also needs 1 to be eliminated before
+  # 2. The two are equals, so another order among equals makes this test fail without an error in
+  # the solver.
+  s = solved(
+    Growing.empty().with_unknowns([2, 1, 1, 6, 6]).with_elements(
+      [
+        ([0, 1, 2], block(4, 0.0, 0.0)),
+        ([1, 4], block(7, 100.0, 0.0)),
+        ([2, 3], block(7, 1.0, 0.0)),
+      ],
+    ),
+    0.0,
+  )
+  s1 = s.with_replaced([(2, block(7, 1.0, 1.0))])
+  (near, exact) = (solved(s1, 0.1), solved(s1, 0.0))
+  assert Growing.value(near, 1) == Growing.value(s, 1)
+  assert difference(Growing.value(s, 0), Growing.value(exact, 0)) > 0.1
+  assert difference(Growing.value(near, 0), Growing.value(exact, 0)) < 0.1
 }

@@ -1,8 +1,8 @@
 # The arithmetic on blocks of 3 by 3 that the solver is built from.
 #
 # The solver cuts every matrix into such blocks, called tiles. A `Mat3[Float]` is a plain value of
-# nine numbers, so a product of tiles allocates nothing, and one step over a list does 27
-# multiplications instead of one.
+# nine numbers, so a product of tiles allocates nothing on native, and one step of a loop does 27
+# multiplications or more instead of one.
 
 import Linalg.Mat3.{Mat3}
 import Linalg.Vec3.{Vec3}
@@ -25,8 +25,9 @@ pub const ZERO = Mat3(
 
 pub const ORIGIN = Vec3(x: 0.0, y: 0.0, z: 0.0)
 
-## A list of tiles. The numbers are fields of the list itself: in a `List[Mat3[Float]]`, each tile
-## would be one more allocation.
+## Finished tiles of a row, from the last one to the first. The numbers are fields of the list
+## itself, so a match reads them where they are. On native, Emela 0.29.2 copies a tile that is read
+## from an array through a call, and that can take longer than the product that it is read for.
 pub enum Tiles {
   NoTile
   Tile(
@@ -57,6 +58,18 @@ pub fn before(rest: Tiles, m: Mat3[Float]) -> Tiles {
     m22: m.m22,
     rest:,
   )
+}
+
+## Where the tile at `row` and `column` stands when the lower triangle of a matrix of `rows` rows is
+## written column after column, each from the diagonal down.
+pub fn position(rows: Int, row: Int, column: Int) -> Int {
+  column * (2 * rows - column - 1) / 2 + row
+}
+
+## The number of tiles in the first `columns` columns of such a triangle.
+pub fn count(rows: Int, columns: Int) -> Int {
+  # The next column would begin here.
+  position(rows, columns, columns)
 }
 
 ## `inverse(L)` for `d = L * transpose(L)`, where `L` is lower triangular. Reads only the diagonal
@@ -106,25 +119,43 @@ pub fn times_transposed_lower(b: Mat3[Float], w: Mat3[Float]) -> Mat3[Float] {
   )
 }
 
-# A match on a pair of lists would allocate the pair in each step, here and in `Elimination`.
-
 ## `c` minus the products `x * transpose(y)` of the tiles of `a` and `b` at the same position.
 pub fn subtract_products(c: Mat3[Float], a: Tiles, b: Tiles) -> Mat3[Float] {
+  # A match on a pair of lists would allocate the pair in each step.
   a match {
-    Tile(a00, a01, a02, a10, a11, a12, a20, a21, a22, a_rest) -> b match {
-      Tile(b00, b01, b02, b10, b11, b12, b20, b21, b22, b_rest) -> {
-        c1 = Mat3(
-          m00: c.m00 - a00 * b00 - a01 * b01 - a02 * b02,
-          m01: c.m01 - a00 * b10 - a01 * b11 - a02 * b12,
-          m02: c.m02 - a00 * b20 - a01 * b21 - a02 * b22,
-          m10: c.m10 - a10 * b00 - a11 * b01 - a12 * b02,
-          m11: c.m11 - a10 * b10 - a11 * b11 - a12 * b12,
-          m12: c.m12 - a10 * b20 - a11 * b21 - a12 * b22,
-          m20: c.m20 - a20 * b00 - a21 * b01 - a22 * b02,
-          m21: c.m21 - a20 * b10 - a21 * b11 - a22 * b12,
-          m22: c.m22 - a20 * b20 - a21 * b21 - a22 * b22,
-        )
-        subtract_products(c1, a_rest, b_rest)
+    Tile(a00, a01, a02, a10, a11, a12, a20, a21, a22, a1) -> b match {
+      Tile(b00, b01, b02, b10, b11, b12, b20, b21, b22, b1) -> {
+        # Two products in one step, if there are two. On the JS target, a `Mat3` is an allocation.
+        # So what the first one leaves is held in nine numbers.
+        m00 = c.m00 - a00 * b00 - a01 * b01 - a02 * b02
+        m01 = c.m01 - a00 * b10 - a01 * b11 - a02 * b12
+        m02 = c.m02 - a00 * b20 - a01 * b21 - a02 * b22
+        m10 = c.m10 - a10 * b00 - a11 * b01 - a12 * b02
+        m11 = c.m11 - a10 * b10 - a11 * b11 - a12 * b12
+        m12 = c.m12 - a10 * b20 - a11 * b21 - a12 * b22
+        m20 = c.m20 - a20 * b00 - a21 * b01 - a22 * b02
+        m21 = c.m21 - a20 * b10 - a21 * b11 - a22 * b12
+        m22 = c.m22 - a20 * b20 - a21 * b21 - a22 * b22
+        a1 match {
+          Tile(d00, d01, d02, d10, d11, d12, d20, d21, d22, a2) -> b1 match {
+            Tile(e00, e01, e02, e10, e11, e12, e20, e21, e22, b2) -> {
+              c1 = Mat3(
+                m00: m00 - d00 * e00 - d01 * e01 - d02 * e02,
+                m01: m01 - d00 * e10 - d01 * e11 - d02 * e12,
+                m02: m02 - d00 * e20 - d01 * e21 - d02 * e22,
+                m10: m10 - d10 * e00 - d11 * e01 - d12 * e02,
+                m11: m11 - d10 * e10 - d11 * e11 - d12 * e12,
+                m12: m12 - d10 * e20 - d11 * e21 - d12 * e22,
+                m20: m20 - d20 * e00 - d21 * e01 - d22 * e02,
+                m21: m21 - d20 * e10 - d21 * e11 - d22 * e12,
+                m22: m22 - d20 * e20 - d21 * e21 - d22 * e22,
+              )
+              subtract_products(c1, a2, b2)
+            }
+            NoTile -> Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:)
+          }
+          NoTile -> Mat3(m00:, m01:, m02:, m10:, m11:, m12:, m20:, m21:, m22:)
+        }
       }
       NoTile -> c
     }

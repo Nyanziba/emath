@@ -1,26 +1,32 @@
 # An array that is cheap to change: `Array[Array[A]]`, cut into leaves of `WIDTH`.
 #
-# `Array.set` copies the whole array on the JS target. Here it copies one leaf and the list of
-# leaves. On the other targets it copies nothing, as long as nowhere else refers to the table. So
-# a loop must hand a table on as an argument of its own: a field of a record or of a tuple that is
-# still in use is one more reference. For the same reason this is not an opaque type.
+# On the JS target, `Array.set` copies the whole array, at least once for each loop (see `Flat`).
+# Here it copies one leaf and the list of leaves. On the other targets it copies nothing, as long as
+# nowhere else refers to the table. So a loop must hand a table on as an argument of its own: a
+# field of a record or of a tuple that is still in use is one more reference. For the same reason
+# this is not an opaque type.
 #
 # The last leaf is always empty. `set` puts it in the place of the leaf that it changes, so that
 # this one has no other reference. An empty array made for that would be an allocation each time.
 
+import Flat
 import Std.Array
 import Std.Array.{Array}
 
-const WIDTH = 64
+# `WIDTH` is 2 to the power `BITS`. On the JS target, a shift and a mask are cheaper than a
+# division.
+const BITS = 7
+const WIDTH = 128
 
 ## The table without elements.
 pub fn empty[A]() -> Array[Array[A]] {
   Array.from_list([Array.empty()])
 }
 
-## `size` copies of `value`.
+## `size` copies of `value`, and more of them up to the end of the last leaf. These are in range
+## too.
 pub fn repeat[A](value: A, size: Int) -> Array[Array[A]] {
-  Array.repeat(Array.repeat(value, WIDTH), leaves(size)).append(empty())
+  Flat.repeat(Flat.repeat(value, WIDTH), leaves(size)).append(empty())
 }
 
 fn leaves(size: Int) -> Int {
@@ -32,7 +38,7 @@ fn leaves(size: Int) -> Int {
 
 ## The element at `index`. A defect if out of range.
 pub fn at[A](t: Array[Array[A]], index: Int) -> A {
-  leaf(t, index / WIDTH).get(index % WIDTH) match {
+  leaf(t, Int.shift_right(index, BITS), index).get(Int.bit_and(index, WIDTH - 1)) match {
     Some(x) -> x
     None    -> outside(index)
   }
@@ -40,18 +46,20 @@ pub fn at[A](t: Array[Array[A]], index: Int) -> A {
 
 ## The table with `value` at `index`. A defect if out of range.
 pub fn set[A](t: Array[Array[A]], index: Int, value: A) -> Array[Array[A]] {
-  changed(t, index / WIDTH, index % WIDTH, value)
+  changed(t, Int.shift_right(index, BITS), index, value)
 }
 
 fn changed[A](t: Array[Array[A]], place: Int, index: Int, value: A) -> Array[Array[A]] {
-  old = leaf(t, place)
-  t.set(place, leaf(t, t.size() - 1)).set(place, old.set(index, value))
+  old = leaf(t, place, index)
+  last = leaf(t, t.size() - 1, index)
+  t.set(place, last).set(place, old.set(Int.bit_and(index, WIDTH - 1), value))
 }
 
-fn leaf[A](t: Array[Array[A]], place: Int) -> Array[A] {
+# The leaf at `place`, for the element at `index`.
+fn leaf[A](t: Array[Array[A]], place: Int, index: Int) -> Array[A] {
   t.get(place) match {
     Some(xs) -> xs
-    None     -> outside(place * WIDTH)
+    None     -> outside(index)
   }
 }
 
@@ -65,7 +73,8 @@ pub fn push[A](t: Array[Array[List[A]]], index: Int, x: A) -> Array[Array[List[A
   set(t, index, [x, ..xs])
 }
 
-## The table with room for `size` elements at least. The new ones are `value`.
+## The table with room for `size` elements at least. The new ones are `value`. This must be what the
+## table was made with, because the room that its last leaf still has is left as it is.
 pub fn grown[A](t: Array[Array[A]], size: Int, value: A) -> Array[Array[A]] {
   missing = leaves(size) - (t.size() - 1)
   if missing <= 0 { t } else { t.slice(0, t.size() - 1).append(repeat(value, missing * WIDTH)) }
