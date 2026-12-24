@@ -276,15 +276,23 @@ fn ldlt_rejects_what_is_not_semidefinite() {
   assert Ldlt.factor(Matrix.from_rows([[1.0, 0.0], [0.0 / 0.0, 1.0]])) == None
   assert Ldlt.factor(Matrix.from_rows([[1.0, 0.0], [0.0, 0.0 / 0.0]])) == None
   assert Ldlt.factor(Matrix.from_rows([[0.0, 0.0], [0.0 / 0.0, 0.0]])) == None
-  [1.0 / 0.0, -1.0 / 0.0].each(|x| {
-    assert Ldlt.factor(Matrix.from_rows([[x]])) == None
-    assert Ldlt.factor(Matrix.from_rows([[1.0, 0.0], [0.0, x]])) == None
-    assert Ldlt.factor(Matrix.from_rows([[1.0, 0.0], [x, 1.0]])) == None
-  })
   # Zero is semidefinite in both ways.
   f = found(Ldlt.factor(scattered(3, 3, 10).scale(0.0)))
   assert f.rank() == 0
   assert f.is_positive() && f.is_negative()
+}
+
+@test
+fn ldlt_of_an_infinite_variance() {
+  # Nothing is known about the second value, and the first one does not suffer from it.
+  infinite = 1.0 / 0.0
+  f = found(Ldlt.factor(Matrix.from_rows([[4.0, 0.0], [0.0, infinite]])))
+  assert f.rank() == 2
+  assert f.determinant() == infinite
+  assert f.is_positive() && !f.is_negative()
+  assert f.solve(Vector.from_list([1.0, 1.0])).to_list() == [0.25, 0.0]
+  # The difference of infinite values is not a number.
+  assert Ldlt.factor(Matrix.from_rows([[infinite, 0.0], [infinite, infinite]])) == None
 }
 
 @test
@@ -351,6 +359,16 @@ fn eigenvectors_of_very_small_elements_beside_ordinary_ones() {
       ],
     )
     assert are_eigenvectors(a, 1.0e-15)
+  })
+  # One ordinary row and column, and small elements in the rest. At about 1e-160, the products of two
+  # of them have few digits left.
+  rows = [[0.0, 1.0, 2.0, 1.0], [1.0, 1.0, 2.0, 0.0], [2.0, 2.0, 3.0, 1.0], [1.0, 0.0, 1.0, 2.0]]
+  [1.0e-90, 1.0e-110, 1.0e-156, 1.0e-158, 1.0e-160, 1.0e-161, 1.0e-200, 1.0e-320].each(|x| {
+    a = Matrix.tabulate(4, 4, |i, j| {
+      v = rows.get(i).and_then(|row| row.get(j)).or(0.0)
+      if i == 0 || j == 0 { v } else { v * x }
+    })
+    assert are_eigenvectors(a, 1.0e-14)
   })
   # Two columns of an ordinary size and five small ones.
   [1.0e-153, 1.0e-155, 1.0e-160].each(|x| {

@@ -15,9 +15,10 @@
 # rows whose lengths fall. Jacobi rotations bring the rows of `R` to right angles to each other, two at
 # a time. The singular values are the lengths that the rows then have.
 #
-# With numbers that carry a derivative, `values` has the right one. `left`, `right` and `solve` have it
-# only if no rotation was left out because two rows were at right angles already, as in a diagonal
-# matrix. `solve` of `Qr` and `PivotedQr` has it then too.
+# With numbers that carry a derivative, that of `values` is right, but not always those of `left`,
+# `right` and `solve`. Two rows that are at right angles already, as in a diagonal matrix or a rotation,
+# are not rotated, and what this would add to the derivative is lost. `Qr` and `PivotedQr` have no such
+# gap.
 
 import Math.Numeric.{Num, Real}
 import Matrix.{Matrix}

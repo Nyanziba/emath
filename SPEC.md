@@ -44,7 +44,7 @@ C++ の Eigen の代わりに使える、汎用の数学ライブラリを作り
 
 | Pome | 中身 | 依存 |
 |---|---|---|
-| `linalg` | ベクトル、行列、分解 | `x/math` |
+| `linalg` | ベクトル、行列、分解 | `x/math`（試験だけ `autodiff`） |
 | `sparse` | 対称な疎行列と、その連立方程式 | `linalg` |
 | `autodiff` | 微分を運ぶ数 `Dual` | `x/math` |
 | `lie` | `So2`、`Se2`、`So3`、`Se3` | `linalg`（試験だけ `autodiff`） |
@@ -53,7 +53,7 @@ C++ の Eigen の代わりに使える、汎用の数学ライブラリを作り
 
 ## 3. 共通の方針
 
-- **数の型を選べる**：型と関数は `T: Real` で書く（`Mat3[T]`、`Se2[T]`）。`Float` のほか、今後の `Float32` と、微分を運ぶ数（5.3）でも同じコードが動く。`sparse` だけは、速さのために `Float` に決める。ただし、すでに対角の行列や、ブロックに分かれている行列では、`SymmetricEigen` の `vectors` と、`Svd` の `left`、`right`、`solve` の微分は `Dual` で正しく求まらない（固有値と特異値の微分は求まる）。
+- **数の型を選べる**：型と関数は `T: Real` で書く（`Mat3[T]`、`Se2[T]`）。`Float` のほか、今後の `Float32` と、微分を運ぶ数（5.3）でも同じコードが動く。`sparse` だけは、速さのために `Float` に決める。ただし、対角行列や回転行列のように、計算の途中で回転の要らない所がある行列では、`SymmetricEigen` の `vectors` と、`Svd` の `left`、`right`、`solve` の微分は、`Dual` で正しく求まらない（固有値と特異値の微分は求まる）。
 - **どのターゲットでも同じビット**：js、wasm、native で同じ結果にする。外部関数は使わない。C コンパイラに、積と和を 1 回の丸めにまとめる指定（`-mfma` と `-std=gnu11` など）は渡さない。
 - **値は変えない**：どの関数も新しい値を返す。
 - **失敗は型に出す**：特異な行列の逆など、入力しだいで失敗するものは `Option` か `fails` で返す。大きさの合わない行列の積は、呼ぶ側の誤りなので defect にする。
@@ -100,7 +100,6 @@ trait を通すことの速さは、3×3 の行列の積で確かめました（
 
 - 作る：`Matrix.from_rows`、`Matrix.tabulate(rows, columns, f)`、`identity`、`zeros`
 - 計算：`Vector` は 4.1 の `normalized` 以外、`Matrix` は `add`、`sub`、`neg`、`scale`、`mul`、`mul_vec`、`transpose`、`trace`、`norm` と、部分行列の取り出し。行列式と逆行列は、分解から求める
-
 - つなぐ、取り出す：`row`、`column`、`hstack`、`vstack`、`map`、`to_array`、`from_array`
 - 三角行列を解く：`solve_lower`、`solve_unit_lower`、`solve_upper`、`solve_transposed_upper`。反対側の要素は読まない
 
@@ -131,7 +130,7 @@ trait を通すことの速さは、3×3 の行列の積で確かめました（
 |---|---|---|
 | `Cholesky` | 正定値の連立方程式 | 正定値でなければ `None` |
 | `Lu`（部分ピボット） | 形に決まりのない正方行列。行列式と逆行列もここから求める | ピボットに 0 か NaN が出たら、解くときに `None` |
-| `Ldlt`（対角のピボット） | 半正定値の行列。ほかの値から決まる値を含む共分散など | 半正定値でないと分かるか、無限大か NaN があれば `None` |
+| `Ldlt`（対角のピボット） | 半正定値の行列。ほかの値から決まる値を含む共分散など | 半正定値でないと分かるか、NaN が出たら `None` |
 | `Qr`（Householder） | 列が独立な最小二乗 | `R` の対角に 0 か NaN が出たら、解くときに `None` |
 | `PivotedQr`（列を入れ替える） | 階数。列が従属かもしれない最小二乗 | なし |
 | `SymmetricEigen`（三重対角にして QL） | 共分散の主軸、点群の法線 | 無限大か NaN があるか、`30 n` 回で終わらなければ `None` |
@@ -235,11 +234,22 @@ trait を通すことの速さは、3×3 の行列の積で確かめました（
 
 ### `linalg` の速さ
 
-200×200 の `Float` の行列、1 回あたりの時間です（Apple M4、native、1 スレッド）。「#1175」は、emela の PR #1175 を入れたコンパイラです。
+200×200 の `Float` の行列、1 回あたりの時間です。Linux、Core i5-1135G7、1 スレッドで、2026-12-24 に測りました。分解は、作った分解で 1 回解くところまで含みます。Eigen は 3.4.0 を `g++ -O3` でコンパイルしました。
 
-| | emela 0.29.2 | #1175 | Eigen 5.0 |
-|---|---|---|---|
-| `Lu.factor` と `solve` | 24 ms | 3.7 ms | 0.30 ms |
+| | emela 0.29.2（native） | Eigen |
+|---|---|---|
+| `Cholesky` | 14 ms | 0.41 ms |
+| `Lu` | 41 ms | 0.61 ms |
+| `Ldlt` | 63 ms | 0.45 ms |
+| `Qr` | 80 ms | 1.2 ms |
+| `PivotedQr` | 84 ms | 1.4 ms |
+| `SymmetricEigen`（解かない） | 0.51 秒 | 5.7 ms |
+| `Svd`（解かない） | 3.5 秒 | 12 ms |
+| 行列の積 | 72 ms | 1.0 ms |
+
+今は Eigen より 30〜300 倍遅く、目標には届いていません。配列の読み書きを速くするのは、emela のコンパイラの側で進めています。
+
+`Svd` がとくに遅いのは、片側 Jacobi 法を使うためでもあります。Eigen の値は、分割統治法の `BDCSVD` です。Eigen の `JacobiSVD` は 79 ms かかります。
 
 ### `sparse` の速さ
 

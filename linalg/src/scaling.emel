@@ -53,27 +53,21 @@ pub fn divisor_of[T: Real](values: Array[T]) -> T {
 ## The square root of `x * x + y * y`, also where a square would overflow or be lost. Neither may be
 ## infinite.
 pub fn length_of[T: Real](x: T, y: T) -> T {
-  (_, _, length) = direction_of(x, y)
-  length
-}
-
-## `x / r`, `y / r` and `r`, where `r` is `length_of(x, y)`. The squares of the first two add up to 1
-## even where `r` has lost its digits, near the smallest numbers. If `r` is 0, the first two are not
-## numbers.
-pub fn direction_of[T: Real](x: T, y: T) -> (T, T, T) {
   square = x.mul(x).add(y.mul(y))
   if in_range(square) {
-    r = Real.sqrt(square)
-    (x.div(r), y.div(r), r)
+    Real.sqrt(square)
   } else {
     a = absolute(x)
     b = absolute(y)
     most = if a.less_than(b) { b } else { a }
-    p = x.div(most)
-    q = y.div(most)
-    r = Real.sqrt(p.mul(p).add(q.mul(q)))
-    # The sum is for zeros, and for a value that is not a number.
-    (p.div(r), q.div(r), if Real.less_than(Num.zero(), most) { most.mul(r) } else { a.add(b) })
+    if Real.less_than(Num.zero(), most) {
+      p = x.div(most)
+      q = y.div(most)
+      most.mul(Real.sqrt(p.mul(p).add(q.mul(q))))
+    } else {
+      # Zeros, or a value that is not a number.
+      a.add(b)
+    }
   }
 }
 
@@ -131,7 +125,7 @@ pub fn negligible[T: Real](size: T, n: Int) -> T {
 }
 
 ## Whether the magnitude of `x` is at most `least`. `False` if either is not a number, or if `least` is
-## infinite: next to an infinite value, nothing can be told about the others.
+## infinite: next to an infinite value, nothing can be called negligible.
 pub fn is_at_most[T: Real](x: T, least: T) -> Bool {
   size = absolute(x)
   !least.less_than(size) && !is_nan(size) && is_finite(least)
