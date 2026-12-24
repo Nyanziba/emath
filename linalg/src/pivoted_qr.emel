@@ -2,7 +2,9 @@
 # of a matrix, and for least squares when the columns may be dependent.
 #
 # ```emela
+# import Linalg.Matrix.{Matrix}
 # import Linalg.PivotedQr
+# import Linalg.Vector.{Vector}
 #
 # fn fit(a: Matrix[Float], b: Vector[Float]) -> Vector[Float] {
 #   PivotedQr.factor(a).solve(b)
@@ -37,6 +39,7 @@ pub opaque type PivotedQr[T](
   independent: Int,
   across: Option[Qr[T]],
 )
+  derive Eq, Show
 
 # A column of `A`. `above` holds its elements of `R` so far, the last one first, and `below` the part
 # that the next reflections change. `square` is the square of the length of `below`, and `measured`
@@ -136,7 +139,7 @@ fn finish[T: Real](
 }
 
 # How many elements of the diagonal are not negligible next to the first. All of them if the first
-# is not a number.
+# is infinite or not a number, so that it reaches the results.
 fn count_pivots[T: Real](r: Array[T], steps: Int, n: Int) -> Int {
   if steps == 0 {
     0

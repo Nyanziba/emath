@@ -3,6 +3,8 @@
 #
 # ```emela
 # import Linalg.Lu
+# import Linalg.Matrix.{Matrix}
+# import Linalg.Vector.{Vector}
 #
 # fn solve(a: Matrix[Float], b: Vector[Float]) -> Option[Vector[Float]] {
 #   Lu.factor(a).solve(b)
@@ -17,6 +19,7 @@ import Matrix.{Matrix}
 import Std.Array
 import Std.Array.{Array}
 import Vector.{Vector}
+import Kernel
 import Matrix
 import Scaling
 import Vector
@@ -26,8 +29,8 @@ import Vector
 pub opaque type Lu[T](both: Matrix[T], origins: Array[Int], odd: Bool)
   derive Eq, Show
 
-## Factors `a`. Works for a singular matrix too: `solve` and `inverse` then give `None`. A defect if
-## `a` is not square.
+## Factors `a`. Works for a singular matrix too: `solve` says how far it finds out. A defect if `a` is
+## not square.
 pub fn factor[T: Real](a: Matrix[T]) -> Lu[T] {
   (rows, columns) = a.size()
   if rows != columns {
@@ -51,14 +54,19 @@ fn factor_from[T: Real](k: Int, n: Int, a: Array[T], origins: Array[Int], odd: B
   }
 }
 
-# The row, from `k` down, whose element in column `k` is the largest. The first of equal ones.
+# The row, from `k` down, whose element in column `k` is the largest. The first of equal ones. A value
+# that is not a number comes before all others, so that it reaches every result.
 fn pivot_row[T: Real](a: Array[T], n: Int, k: Int) -> Int {
-  loop go(i: k + 1, best: k, most: Scaling.absolute(at(a, k * n + k))) {
+  loop go(i: k + 1, best: k, most: Scaling.absolute(Kernel.at(a, k * n + k))) {
     if i == n {
       best
     } else {
-      size = Scaling.absolute(at(a, i * n + k))
-      if most.less_than(size) { go(i + 1, i, size) } else { go(i + 1, best, most) }
+      size = Scaling.absolute(Kernel.at(a, i * n + k))
+      if most.less_than(size) || Scaling.is_nan(size) && !Scaling.is_nan(most) {
+        go(i + 1, i, size)
+      } else {
+        go(i + 1, best, most)
+      }
     }
   }
 }
@@ -66,12 +74,12 @@ fn pivot_row[T: Real](a: Array[T], n: Int, k: Int) -> Int {
 # Exchanges the `count` elements from `p` and those from `q`. One loop does both halves: a loop that
 # writes an array takes a copy of it on js.
 fn swap[A](values: Array[A], p: Int, q: Int, count: Int) -> Array[A] {
-  held = Array.from_list(List.range(0, count).map(|i| at(values, p + i)))
+  held = Array.from_list(List.range(0, count).map(|i| Kernel.at(values, p + i)))
   loop go(i: 0, values:) {
     if i < count {
-      go(i + 1, Array.set(values, p + i, at(values, q + i)))
+      go(i + 1, Array.set(values, p + i, Kernel.at(values, q + i)))
     } else if i < 2 * count {
-      go(i + 1, Array.set(values, q + i - count, at(held, i - count)))
+      go(i + 1, Array.set(values, q + i - count, Kernel.at(held, i - count)))
     } else {
       values
     }
@@ -81,7 +89,7 @@ fn swap[A](values: Array[A], p: Int, q: Int, count: Int) -> Array[A] {
 # Takes multiples of row `k` from the rows below it, and keeps each multiplier in the place of the
 # element that becomes 0. A pivot of 0 means that the elements below it are 0 as well.
 fn eliminate[T: Real](a: Array[T], n: Int, k: Int) -> Array[T] {
-  pivot = at(a, k * n + k)
+  pivot = Kernel.at(a, k * n + k)
   if is_zero(pivot) {
     a
   } else {
@@ -91,10 +99,10 @@ fn eliminate[T: Real](a: Array[T], n: Int, k: Int) -> Array[T] {
       } else if j == n {
         go(i + 1, k, multiplier, a)
       } else if j == k {
-        found = at(a, i * n + k).div(pivot)
+        found = Kernel.at(a, i * n + k).div(pivot)
         go(i, j + 1, found, Array.set(a, i * n + k, found))
       } else {
-        next = at(a, i * n + j).sub(multiplier.mul(at(a, k * n + j)))
+        next = Kernel.at(a, i * n + j).sub(multiplier.mul(Kernel.at(a, k * n + j)))
         go(i, j + 1, multiplier, Array.set(a, i * n + j, next))
       }
     }
@@ -107,13 +115,6 @@ fn is_zero[T: Real](x: T) -> Bool {
   !Scaling.is_nonzero(x) && x.less_than(Num.one())
 }
 
-fn at[A](values: Array[A], index: Int) -> A {
-  Array.get(values, index) match {
-    Some(x) -> x
-    None    -> panic("the index #{index} is out of range")
-  }
-}
-
 ## `L`, with 1 on the diagonal and 0 above it.
 pub fn lower[T: Num](lu: Lu[T]) -> Matrix[T] {
   (n, _) = lu.both.size()
@@ -121,7 +122,7 @@ pub fn lower[T: Num](lu: Lu[T]) -> Matrix[T] {
   Matrix.tabulate(
     n,
     n,
-    |i, j| if j < i { at(a, i * n + j) } else if i == j { Num.one() } else { Num.zero() },
+    |i, j| if j < i { Kernel.at(a, i * n + j) } else if i == j { Num.one() } else { Num.zero() },
   )
 }
 
@@ -129,7 +130,7 @@ pub fn lower[T: Num](lu: Lu[T]) -> Matrix[T] {
 pub fn upper[T: Num](lu: Lu[T]) -> Matrix[T] {
   (n, _) = lu.both.size()
   a = lu.both.to_array()
-  Matrix.tabulate(n, n, |i, j| if j < i { Num.zero() } else { at(a, i * n + j) })
+  Matrix.tabulate(n, n, |i, j| if j < i { Num.zero() } else { Kernel.at(a, i * n + j) })
 }
 
 ## The rows of `A` in the order of the rows of `P * A`.
@@ -147,7 +148,7 @@ pub fn solve[T: Real](lu: Lu[T], b: Vector[T]) -> Option[Vector[T]] {
     panic("Lu.solve was given #{n} by #{n} and a vector of #{b.size()}")
   }
   values = b.to_array()
-  ordered = Vector.from_array(Array.map(lu.origins, |i| at(values, i)))
+  ordered = Vector.from_array(Array.map(lu.origins, |i| Kernel.at(values, i)))
   lu.both.solve_upper(lu.both.solve_unit_lower(ordered))
 }
 
@@ -175,7 +176,7 @@ pub fn determinant[T: Real](lu: Lu[T]) -> T {
   a = lu.both.to_array()
   one: T = Num.one()
   product = loop go(i: 0, acc: one) {
-    if i == n { acc } else { go(i + 1, acc.mul(at(a, i * n + i))) }
+    if i == n { acc } else { go(i + 1, acc.mul(Kernel.at(a, i * n + i))) }
   }
   if lu.odd { product.neg() } else { product }
 }

@@ -36,13 +36,9 @@ pub fn to_array[T](v: Vector[T]) -> Array[T] {
 }
 
 ## The vector of `size` elements whose element `i` is `f(i)`. A defect if `size` is negative.
-pub fn tabulate[T](size: Int, f: fn(Int) -> T) -> Vector[T] {
+pub fn tabulate[T](size: Int, f: fn(Int) -> T fails {} uses {}) -> Vector[T] {
   check_size("tabulate", size)
-  from_list(down_to_zero(size - 1, f, []))
-}
-
-fn down_to_zero[T](i: Int, f: fn(Int) -> T, acc: List[T]) -> List[T] {
-  if i < 0 { acc } else { down_to_zero(i - 1, f, [f(i), ..acc]) }
+  Vector(Kernel.tabulate(size, f))
 }
 
 ## The vector of `size` zeros. A defect if `size` is negative.

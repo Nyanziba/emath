@@ -1,6 +1,8 @@
 # For products of components that would overflow or lose digits. The functions that divide by such a
 # product scale their argument first, but only when it is out of range, so that ordinary values pay
 # one comparison.
+#
+# This module is for the Pomes of this repository. It may change without notice.
 
 import Math.Numeric.{Num, Real}
 import Std.Array
@@ -48,23 +50,30 @@ pub fn divisor_of[T: Real](values: Array[T]) -> T {
   }
 }
 
-## The square root of `x * x + y * y`, also where a square would overflow or be lost.
+## The square root of `x * x + y * y`, also where a square would overflow or be lost. Neither may be
+## infinite.
 pub fn length_of[T: Real](x: T, y: T) -> T {
+  (_, _, length) = direction_of(x, y)
+  length
+}
+
+## `x / r`, `y / r` and `r`, where `r` is `length_of(x, y)`. The squares of the first two add up to 1
+## even where `r` has lost its digits, near the smallest numbers. If `r` is 0, the first two are not
+## numbers.
+pub fn direction_of[T: Real](x: T, y: T) -> (T, T, T) {
   square = x.mul(x).add(y.mul(y))
   if in_range(square) {
-    Real.sqrt(square)
+    r = Real.sqrt(square)
+    (x.div(r), y.div(r), r)
   } else {
     a = absolute(x)
     b = absolute(y)
     most = if a.less_than(b) { b } else { a }
-    if Real.less_than(Num.zero(), most) {
-      p = x.div(most)
-      q = y.div(most)
-      most.mul(Real.sqrt(p.mul(p).add(q.mul(q))))
-    } else {
-      # Zeros, or a value that is not a number.
-      a.add(b)
-    }
+    p = x.div(most)
+    q = y.div(most)
+    r = Real.sqrt(p.mul(p).add(q.mul(q)))
+    # The sum is for zeros, and for a value that is not a number.
+    (p.div(r), q.div(r), if Real.less_than(Num.zero(), most) { most.mul(r) } else { a.add(b) })
   }
 }
 
@@ -95,11 +104,15 @@ pub fn all_finite[T: Real](values: Array[T]) -> Bool {
     if i == Array.size(values) {
       True
     } else {
-      x = Kernel.at(values, i)
-      # The difference of two infinite values is not a number.
-      !is_nan(x.sub(x)) && go(i + 1)
+      is_finite(Kernel.at(values, i)) && go(i + 1)
     }
   }
+}
+
+## Whether `x` is neither infinite nor a value that is not a number.
+pub fn is_finite[T: Real](x: T) -> Bool {
+  # The difference of two infinite values is not a number.
+  !is_nan(x.sub(x))
 }
 
 ## The distance from 1 to the next number above it.
@@ -117,8 +130,9 @@ pub fn negligible[T: Real](size: T, n: Int) -> T {
   size.mul(epsilon()).mul(Real.from_int(n))
 }
 
-## Whether the magnitude of `x` is at most `least`. `False` if either is not a number.
+## Whether the magnitude of `x` is at most `least`. `False` if either is not a number, or if `least` is
+## infinite: next to an infinite value, nothing can be told about the others.
 pub fn is_at_most[T: Real](x: T, least: T) -> Bool {
   size = absolute(x)
-  !least.less_than(size) && !is_nan(size) && !is_nan(least)
+  !least.less_than(size) && !is_nan(size) && is_finite(least)
 }

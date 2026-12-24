@@ -96,6 +96,10 @@ fn lu_of_what_is_not_a_number() {
   assert Lu.factor(Matrix.from_rows([[nan, 1.0], [1.0, 1.0]])).solve(b) == None
   assert Lu.factor(Matrix.from_rows([[1.0, nan], [1.0, 1.0]])).solve(b) == None
   assert Lu.factor(Matrix.from_rows([[1.0, 1.0], [nan, 1.0]])).solve(b) == None
+  # The rest of the column is 0, which is no pivot.
+  below = Lu.factor(Matrix.from_rows([[0.0, 1.0], [nan, 1.0]]))
+  assert below.solve(b) == None
+  assert Float.is_nan(below.determinant())
 }
 
 @test
@@ -122,6 +126,7 @@ fn triangles_read_only_their_own_side() {
   flat = Matrix.from_rows([[1.0, 1.0], [1.0, 0.0]])
   assert flat.solve_lower(Vector.from_list([1.0, 1.0])) == None
   assert flat.solve_upper(Vector.from_list([1.0, 1.0])) == None
+  assert flat.solve_transposed_upper(Vector.from_list([1.0, 1.0])) == None
 }
 
 @test

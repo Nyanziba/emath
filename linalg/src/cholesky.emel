@@ -2,6 +2,8 @@
 #
 # ```emela
 # import Linalg.Cholesky
+# import Linalg.Matrix.{Matrix}
+# import Linalg.Vector.{Vector}
 #
 # fn solve(a: Matrix[Float], b: Vector[Float]) -> Option[Vector[Float]] {
 #   Cholesky.factor(a).map(|c| c.solve(b))

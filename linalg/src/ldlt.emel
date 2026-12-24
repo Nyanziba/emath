@@ -4,6 +4,8 @@
 #
 # ```emela
 # import Linalg.Ldlt
+# import Linalg.Matrix.{Matrix}
+# import Linalg.Vector.{Vector}
 #
 # fn solve(a: Matrix[Float], b: Vector[Float]) -> Option[Vector[Float]] {
 #   Ldlt.factor(a).map(|f| f.solve(b))
@@ -35,22 +37,17 @@ type Row[T](origin: Int, left: List[T], rest: Array[T])
 
 ## Factors `a`. Reads only the diagonal and the elements below it. `None` if nothing is left on the
 ## diagonal while something is left beside it, so that `a` is not semidefinite, or if `a` holds a
-## value that is not a number. For a matrix that is not semidefinite there may be factors too, but
-## they are not accurate. A defect if `a` is not square.
+## value that is not a number or is infinite. For a matrix that is not semidefinite there may be
+## factors too, but they are not accurate. A defect if `a` is not square.
 pub fn factor[T: Real](a: Matrix[T]) -> Option[Ldlt[T]] {
   (n, columns) = a.size()
   if n != columns {
     panic("Ldlt.factor was given a matrix of #{n} by #{columns}")
   }
-  values = a.to_array()
-  start = List.range(0, n).map(|i| {
-    row = Array.from_list(
-      List.range(0, n).map(
-        |j| if j < i { Kernel.at(values, i * n + j) } else { Kernel.at(values, j * n + i) },
-      ),
-    )
-    Row(origin: i, left: [], rest: row)
-  })
+  values = Kernel.mirrored(a.to_array(), n)
+  start = List.range(0, n).map(
+    |i| Row(origin: i, left: [], rest: Array.slice(values, i * n, (i + 1) * n)),
+  )
   loop go(rows: start, done: [], pivots: [], least: Num.zero()) {
     rows match {
       [] -> Some(finish(n, done.reverse(), pivots.reverse()))
@@ -63,7 +60,7 @@ pub fn factor[T: Real](a: Matrix[T]) -> Option[Ldlt[T]] {
         } else {
           least
         }
-        if Scaling.is_nan(d) {
+        if !Scaling.is_finite(d) {
           None
         } else if Scaling.is_at_most(d, least) {
           if is_nothing(rows, least) {

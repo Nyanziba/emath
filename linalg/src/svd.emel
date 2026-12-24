@@ -2,6 +2,7 @@
 # a matrix, for the direction in which it is weakest, and for the rotation between two sets of points.
 #
 # ```emela
+# import Linalg.Matrix.{Matrix}
 # import Linalg.Svd
 #
 # # The orthogonal matrix that is nearest to `a`.
@@ -13,6 +14,10 @@
 # `PivotedQr` comes first: what follows then depends only on the shorter side of `A`, and starts from
 # rows whose lengths fall. Jacobi rotations bring the rows of `R` to right angles to each other, two at
 # a time. The singular values are the lengths that the rows then have.
+#
+# With numbers that carry a derivative, `values` has the right one. `left`, `right` and `solve` have it
+# only if no rotation was left out because two rows were at right angles already, as in a diagonal
+# matrix. `solve` of `Qr` and `PivotedQr` has it then too.
 
 import Math.Numeric.{Num, Real}
 import Matrix.{Matrix}
@@ -107,7 +112,7 @@ fn row_of[T: Real](values: Array[T], n: Int) -> Row[T] {
 }
 
 # Whether the row still has a length. Below this the squares lose their digits, and the row is as good
-# as 0 next to the largest, whose length is about 1.
+# as 0 next to the largest, whose length is at least about 1e-75.
 fn has_length[T: Real](row: Row[T]) -> Bool {
   Real.less_than(Real.from_float(1.0e-290), row.square)
 }

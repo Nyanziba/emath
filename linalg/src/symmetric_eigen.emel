@@ -2,6 +2,7 @@
 # axes of a covariance.
 #
 # ```emela
+# import Linalg.Matrix.{Matrix}
 # import Linalg.SymmetricEigen
 #
 # fn largest_variance(covariance: Matrix[Float]) -> Option[Float] {
@@ -11,6 +12,10 @@
 #
 # Householder reflections make the matrix tridiagonal, and QL steps with implicit shifts make that
 # diagonal. The vectors are held as rows, so that each rotation runs along two arrays.
+#
+# With numbers that carry a derivative, `values` has the right one. `vectors` has it only if no
+# rotation was left out because an element was 0 already, as in a matrix that is diagonal, wholly or in
+# blocks.
 
 import Math.Numeric.{Num, Real}
 import Householder.{Reflection}
@@ -43,21 +48,14 @@ pub fn factor[T: Real](a: Matrix[T]) -> Option[SymmetricEigen[T]] {
   if n != columns {
     panic("SymmetricEigen.factor was given a matrix of #{n} by #{columns}")
   }
-  values = a.to_array()
+  values = Kernel.mirrored(a.to_array(), n)
   if Scaling.all_finite(values) { factor_finite(values, n) } else { None }
 }
 
 fn factor_finite[T: Real](values: Array[T], n: Int) -> Option[SymmetricEigen[T]] {
   scale = Scaling.divisor_of(values)
   rows = List.range(0, n).map(
-    |i| Array.from_list(
-      List.range(0, n).map(
-        |j| Real.div(
-          if j < i { Kernel.at(values, i * n + j) } else { Kernel.at(values, j * n + i) },
-          scale,
-        ),
-      ),
-    ),
+    |i| Array.from_list(List.range(0, n).map(|j| Kernel.at(values, i * n + j).div(scale))),
   )
   t = tridiagonal_of(rows)
   diagonalize(t.diagonal, t.beside, axes_of(t.reflections, n)).map(|pairs| {
@@ -167,16 +165,24 @@ fn diagonalize[T: Real](
   }
 }
 
-# The first place from `l` on where the element beside the diagonal is nothing next to those on it.
+# The first place from `l` on where the element beside the diagonal is nothing next to those on it. An
+# element below 1e-290 is nothing too: the largest element of the matrix is at least about 1e-75, and
+# the products of such small numbers lose their digits, so that the steps might not come to an end.
 fn end_of_block[T: Real](diagonal: Array[T], beside: Array[T], l: Int) -> Int {
+  least: T = Real.from_float(1.0e-290)
   loop go(m: l) {
     if m == Array.size(diagonal) - 1 {
       m
     } else {
       a = Scaling.absolute(Kernel.at(diagonal, m))
       size = a.add(Scaling.absolute(Kernel.at(diagonal, m + 1)))
-      more = size.add(Scaling.absolute(Kernel.at(beside, m)))
-      if size.less_than(more) || Scaling.is_nan(more) { go(m + 1) } else { m }
+      side = Scaling.absolute(Kernel.at(beside, m))
+      more = size.add(side)
+      if least.less_than(side) && size.less_than(more) || Scaling.is_nan(more) {
+        go(m + 1)
+      } else {
+        m
+      }
     }
   }
 }
@@ -213,10 +219,8 @@ fn step[T: Real](start: Partial[T], l: Int, m: Int) -> Partial[T] {
     } else {
       f = sin.mul(Kernel.at(e, i))
       b = cos.mul(Kernel.at(e, i))
-      r = Scaling.length_of(f, g)
+      (sin, cos, r) = Scaling.direction_of(f, g)
       if Scaling.is_nonzero(r) {
-        sin = f.div(r)
-        cos = g.div(r)
         next = Kernel.at(d, i + 1).sub(p)
         t = Kernel.at(d, i).sub(next).mul(sin).add(two.mul(cos).mul(b))
         p = sin.mul(t)

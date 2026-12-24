@@ -1,7 +1,9 @@
 # The QR factorization of a matrix with Householder reflections, for least squares.
 #
 # ```emela
+# import Linalg.Matrix.{Matrix}
 # import Linalg.Qr
+# import Linalg.Vector.{Vector}
 #
 # fn fit(a: Matrix[Float], b: Vector[Float]) -> Option[Vector[Float]] {
 #   Qr.factor(a).solve(b)
@@ -21,6 +23,7 @@ import Vector
 
 ## The factors of a matrix of `size` rows: `Q` as the product of `reflections`, and `R`.
 pub opaque type Qr[T](size: Int, reflections: List[Reflection[T]], triangle: Matrix[T])
+  derive Eq, Show
 
 ## Factors `a`. A defect if `a` has fewer rows than columns.
 pub fn factor[T: Real](a: Matrix[T]) -> Qr[T] {
@@ -35,7 +38,7 @@ pub fn factor[T: Real](a: Matrix[T]) -> Qr[T] {
   Qr(
     size: rows,
     reflections:,
-    triangle: Matrix.from_array(columns, columns, Householder.triangle(triangle, columns)),
+    triangle: Matrix.from_array(columns, columns, Householder.triangle(triangle)),
   )
 }
 

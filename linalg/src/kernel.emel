@@ -1,9 +1,11 @@
-# The loops over arrays that the other modules share.
+# The loops over arrays that the other modules share. It is for the modules of this Pome, and may
+# change without notice.
 #
 # An array whose elements do not depend on each other is made by
-# `Array.from_list(List.range(from, to).map(|i| ...))`, written out where it is needed. The compiler
-# turns that form into a single loop, for a type parameter `T` too. It does not do so when the
-# function is a parameter, so there is no helper for it here.
+# `Array.from_list(List.range(from, to).map(|i| ...))`. The compiler turns that form into a single
+# loop, for a type parameter `T` too. A function that is a parameter must have the type
+# `fn(Int) -> T fails {} uses {}` and be called in a lambda, as in `tabulate`. Otherwise the elements go
+# through a list, which takes about ten times as long.
 
 import Math.Numeric.{Num, Real}
 import Std.Array
@@ -15,6 +17,21 @@ pub fn at[T](values: Array[T], index: Int) -> T {
     Some(x) -> x
     None    -> panic("an index is out of range")
   }
+}
+
+## The array of `f(0)` to `f(size - 1)`.
+pub fn tabulate[T](size: Int, f: fn(Int) -> T fails {} uses {}) -> Array[T] {
+  Array.from_list(List.range(0, size).map(|i| f(i)))
+}
+
+## The symmetric matrix of `n` rows, row after row, that has the elements of `values` on the diagonal
+## and below it. The elements above the diagonal are not read.
+pub fn mirrored[T](values: Array[T], n: Int) -> Array[T] {
+  tabulate(n * n, |p| {
+    i = p / n
+    j = p % n
+    at(values, if j < i { p } else { j * n + i })
+  })
 }
 
 ## The array of `size` elements that are all `value`.

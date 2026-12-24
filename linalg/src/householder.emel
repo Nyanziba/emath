@@ -1,4 +1,5 @@
 # Householder reflections, `I - factor * v * transpose(v)`, for the factorizations built from them.
+# This module is for the others of this Pome, and may change without notice.
 #
 # A factorization drops the first element of a column after each reflection, so every step works on
 # shorter arrays, and each result is a new array.
@@ -11,15 +12,18 @@ import Matrix.{Matrix}
 import Matrix
 import Scaling
 
+## The first element of `v` is 1 and no other is larger, unless `factor` is 0. So no product with
+## another column overflows or is lost, whatever the sizes of the two columns are.
 pub type Reflection[T](v: Array[T], factor: T)
+  derive Eq, Show
 
 ## A column after a reflection: its first element, and the others.
 pub type Reflected[T](first: T, rest: Array[T])
 
 ## The reflection that takes `x` to `(pivot, 0, ..., 0)`, and `pivot`. The sign of `pivot` is
 ## opposite to that of the first element, so their difference does not cancel. For a column of zeros
-## and for one with a value that is not a number, the reflection changes nothing, and `pivot` is the
-## length of `x`. A defect if `x` is empty.
+## the reflection changes nothing. For one with a value that is not a number, it gives such values
+## everywhere, and `pivot` is one too.
 pub fn reflection_of[T: Real](x: Array[T]) -> (Reflection[T], T) {
   n = Array.size(x)
   square = Kernel.dot(x, 0, x, 0, n)
@@ -44,9 +48,10 @@ fn plain_reflection_of[T: Real](x: Array[T], square: T) -> (Reflection[T], T) {
   if zero.less_than(length) {
     head = Kernel.at(x, 0)
     pivot = if head.less_than(zero) { length } else { length.neg() }
-    # The square of the length of `v` is `-2 * pivot * (head - pivot)`.
     lead = head.sub(pivot)
-    (Reflection(v: Array.set(x, 0, lead), factor: one.neg().div(pivot.mul(lead))), pivot)
+    # The square of the length of `v` is `-2 * pivot / lead`.
+    v = Kernel.tabulate(Array.size(x), |i| if i == 0 { one } else { Kernel.at(x, i).div(lead) })
+    (Reflection(v:, factor: lead.div(pivot).neg()), pivot)
   } else {
     # All zeros, or a value that is not a number.
     (Reflection(v: x, factor: zero), length)
@@ -109,9 +114,8 @@ pub fn column_of[T](values: Array[T], rows: Int, columns: Int, j: Int) -> Array[
   Array.from_list(List.range(0, rows).map(|i| Kernel.at(values, i * columns + j)))
 }
 
-## The square matrix of `size` rows, row after row, whose row `i` is `i` zeros and then the elements
-## of `rows[i]`.
-pub fn triangle[T: Num](rows: List[Array[T]], size: Int) -> Array[T] {
+## The matrix, row after row, whose row `i` is `i` zeros and then the elements of `rows[i]`.
+pub fn triangle[T: Num](rows: List[Array[T]]) -> Array[T] {
   zero: T = Num.zero()
   loop go(rows:, i: 0, parts: []) {
     rows match {
@@ -122,7 +126,7 @@ pub fn triangle[T: Num](rows: List[Array[T]], size: Int) -> Array[T] {
 }
 
 ## The reflections that make the matrix with the given columns triangular, the first one first, and
-## the rows of the triangle, each from the diagonal. A defect if there are more columns than rows.
+## the rows of the triangle, each from the diagonal. There may not be more columns than rows.
 pub fn reduce[T: Real](columns: List[Array[T]]) -> (List[Reflection[T]], List[Array[T]]) {
   loop go(left: columns, reflections: [], rows: []) {
     left match {

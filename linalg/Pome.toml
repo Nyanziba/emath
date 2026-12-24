@@ -6,5 +6,9 @@ emela = "0.29.2"
 [dependencies]
 "github.com/Nyanziba/x/math" = "v0.1.0"
 
+[dev-dependencies]
+"github.com/Nyanziba/emath/autodiff" = "v0.1.0"
+
 [replace]
+"github.com/Nyanziba/emath/autodiff" = { path = "../autodiff" }
 "github.com/Nyanziba/x/math" = { path = "../../emela-x/math" }

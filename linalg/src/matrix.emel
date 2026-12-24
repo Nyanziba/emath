@@ -67,26 +67,15 @@ fn row_values[T](m: Matrix[T], row: Int) -> Array[T] {
 }
 
 ## The matrix whose element at row `i` and column `j` is `f(i, j)`. A defect if a size is negative.
-pub fn tabulate[T](rows: Int, columns: Int, f: fn(Int, Int) -> T) -> Matrix[T] {
+pub fn tabulate[T](rows: Int, columns: Int, f: fn(Int, Int) -> T fails {} uses {}) -> Matrix[T] {
   check_size("Matrix.tabulate", rows, columns)
-  values = tabulate_from(rows - 1, columns - 1, columns, f, [])
-  Matrix(rows:, columns:, values: Array.from_list(values))
+  values = Kernel.tabulate(rows * columns, |p| f(p / columns, p % columns))
+  Matrix(rows:, columns:, values:)
 }
 
 fn check_size(name: String, rows: Int, columns: Int) -> () {
   if rows < 0 || columns < 0 {
     panic("#{name} was given the size #{rows} by #{columns}")
-  }
-}
-
-# From the last element to the first, so that `acc` ends up in order.
-fn tabulate_from[T](i: Int, j: Int, columns: Int, f: fn(Int, Int) -> T, acc: List[T]) -> List[T] {
-  if i < 0 || columns == 0 {
-    acc
-  } else if j < 0 {
-    tabulate_from(i - 1, columns - 1, columns, f, acc)
-  } else {
-    tabulate_from(i, j - 1, columns, f, [f(i, j), ..acc])
   }
 }
 
@@ -189,8 +178,10 @@ pub fn vstack[T](a: Matrix[T], b: Matrix[T]) -> Matrix[T] {
 }
 
 ## The matrix whose elements are `f` of those of `m`.
-pub fn map[A, B](m: Matrix[A], f: fn(A) -> B) -> Matrix[B] {
-  Matrix(rows: m.rows, columns: m.columns, values: Array.map(m.values, f))
+pub fn map[A, B](m: Matrix[A], f: fn(A) -> B fails {} uses {}) -> Matrix[B] {
+  x = m.values
+  values = Kernel.tabulate(Array.size(x), |i| f(Kernel.at(x, i)))
+  Matrix(rows: m.rows, columns: m.columns, values:)
 }
 
 ## `a + b`.
