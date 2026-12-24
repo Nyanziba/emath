@@ -26,14 +26,19 @@ fn leaves_out_what_is_not_in_the_part() {
 
 @test
 fn joins_columns_with_nearly_the_same_rows() {
-  # The numbers of columns in the fronts, when each unknown is tied to the `width` next ones.
-  joined = |width: Int, count: Int| {
+  # The numbers of columns in the fronts, when each unknown has `size` tiles and is tied to the
+  # `width` next ones.
+  joined = |size: Int, width: Int, count: Int| {
     cliques = List.range(width, count).map(|i| List.range(i - width, i + 1))
-    Structure.analyze(List.range(0, count).map(|_| 1), cliques).fronts.map(|f| f.pivots)
+    Structure.analyze(List.range(0, count).map(|_| size), cliques).fronts.map(|f| f.pivots)
   }
   # A column joins a front as long as at most 4 tiles are missing from it.
-  assert joined(1, 12) == [1, 5, 6]
+  assert joined(1, 1, 12) == [1, 5, 6]
   # A front with 16 columns takes only what has the same rows.
-  assert joined(12, 20) == [4, 16]
-  assert joined(19, 20) == [20]
+  assert joined(1, 12, 20) == [4, 16]
+  assert joined(2, 6, 10) == [4, 16]
+  assert joined(1, 19, 20) == [20]
+  # Five that are each tied to the same 12, which take only four of them.
+  star = List.range(0, 5).map(|i| [i, ..List.range(5, 17)])
+  assert Structure.analyze(List.range(0, 17).map(|_| 1), star).fronts.map(|f| f.pivots) == [1, 16]
 }

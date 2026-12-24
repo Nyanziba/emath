@@ -133,3 +133,26 @@ fn refuses_two_rows_that_are_the_same() {
     assert refused([(i, i, x)])
   })
 }
+
+@test
+fn refuses_two_rows_that_are_the_same_in_two_fronts() {
+  # A star of tiles. The rows 18 of the leaf 6 and 27 of the hub are the same. Only the first five
+  # leaves join the front of the hub, so what is left of its row comes from another front.
+  (x, hub) = (5.0e6, 27)
+  own = List.range(0, 30).filter(|i| i != 18 && i != hub).map(|i| (i, i, 1.0))
+  ties = List.range(0, 9).map(|k| (hub + 1, 3 * k + 1, 0.01))
+  factors = |last: Float| Cholesky.factor(
+    Symmetric.from_triplets(30, [(18, 18, x), (hub, 18, x), (hub, hub, last), ..own.append(ties)]),
+  )
+  assert factors(x).is_none()
+  assert factors(x + 1.0).is_some()
+}
+
+@test
+fn refuses_what_only_the_rounding_may_have_left() {
+  factors = |left: Float| Cholesky.factor(
+    Symmetric.from_triplets(2, [(0, 0, 1.0), (1, 0, 1.0), (1, 1, 1.0 + left)]),
+  )
+  assert factors(1.0e-12).is_some()
+  assert factors(1.0e-14).is_none()
+}
