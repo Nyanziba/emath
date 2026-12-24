@@ -90,7 +90,7 @@ trait を通すことの速さは、3×3 の行列の積で確かめました（
 - `Vec`：`add`、`sub`、`neg`、`scale`、`dot`、`norm`、`norm_squared`、`normalized`（長さ 0 なら `None`）。`Vec3` は `cross`
 - `Mat`：`identity`、`add`、`sub`、`scale`、`mul`、`mul_vec`、`transpose`、`trace`、`determinant`、`inverse`（特異なら `None`）、`outer`
 
-`Se3` に要る 6 次元は、`Vec3` 2 つと `Mat3` 4 つの組（`Vec6`、`Mat6`）で表します。
+`Se3` に要る 6 次元は、`Vec3` 2 つと `Mat3` 4 つの組（`Vec6`、`Mat6`）で表します。この 2 つは `normalized`、`trace`、`determinant`、`inverse`、`outer` をまだ持ちません。
 
 ### 4.2 大きさを選べる型
 

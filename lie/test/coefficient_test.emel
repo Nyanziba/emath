@@ -47,7 +47,7 @@ fn sine_defect_and_its_derivative() {
     (0.6, 0.16173750323430133, -0.008098192744399374),
     (0.99, 0.15860848098140518, -0.007948482403872475),
   ]
-  assert wrong(Coefficient.sine_defect_of_square, 1.0e-14, series) == []
+  assert wrong(Coefficient.sine_defect_of_square, 1.0e-15, series) == []
   # The derivative of the formula loses 8 bits just above 1, and fewer further up. The last argument
   # is 2^700, and the cube of its angle overflows.
   formula = [

@@ -276,9 +276,7 @@ fn the_jacobians_can_be_differentiated() {
     a = Se3.exp(Support.constant6(moving(v)))
     j = Support.jacobian6(|w| a.local(Se3.exp(w)), moving(v))
     found = Support.matrix_slopes6(Se3.right_jacobian(moving(v)))
-    # The second derivatives of `exp` are less accurate just below the angles at which it switches
-    # to series.
-    assert Support.is_close6(found, Support.matrix_slopes6(j), 2.0e-14)
+    assert Support.is_close6(found, Support.matrix_slopes6(j), 6.0e-15)
     i = Support.jacobian6(|d| a.retract(d).log(), Vec6.zero())
     inverse = Support.matrix_slopes6(Se3.right_jacobian_inverse(moving(v)))
     assert Support.is_close6(inverse, Support.matrix_slopes6(i), 6.0e-15)

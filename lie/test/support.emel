@@ -10,9 +10,10 @@ import Linalg.Vec6.{Vec6}
 import Math.Numeric.{Num}
 
 # 0, both sides of the angles at which the formulas switch to series (0.24871 for `log` of `So3`, 1
-# for `sine_defect(angle)`, 2 for `sinc(angle / 2)`), and both sides of the ends of the range of
+# for `sine_defect(angle)`, 2 for `sinc(angle / 2)`), and values just inside both ends of the range of
 # `log`. The angles between them show whether a series is used too far or not far enough. The tests
-# of the Jacobians add both sides of 4, where `sinc(angle / 4)` switches.
+# of the Jacobians add both sides of 4, where `sinc(angle / 4)` switches, and those of `So3` and `Se3`
+# add angles beyond `π`.
 const ANGLES: List[Float] = [
   0.0,
   1.0e-300,
