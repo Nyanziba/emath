@@ -1,0 +1,202 @@
+# Poses in space, SE(3): a rotation and a translation.
+#
+# ```emela
+# import Lie.Se3
+# import Lie.So3
+# import Linalg.Vec3.{Vec3}
+#
+# # The pose of the robot in the map, and of the LiDAR on the robot.
+# quarter = So3.exp(Vec3(x: 0.0, y: 0.0, z: 1.5707963267948966))
+# map_robot = Se3.from_parts(quarter, Vec3(x: 2.0, y: 1.0, z: 0.0))
+# robot_lidar = Se3.from_parts(So3.identity(), Vec3(x: 0.5, y: 0.0, z: 0.25))
+# map_lidar = map_robot.compose(robot_lidar) # about (2, 1.5, 0.25), facing y
+# ```
+#
+# A pose `a_b` takes the coordinates of a point in the frame `b` to those in the frame `a`, and is
+# the pose of `b` in `a`. ROS writes it as a transform whose `frame_id` is `a` and whose
+# `child_frame_id` is `b`. Rotations follow `Lie.So3`.
+#
+# The tangent space is a `Vec6`, whose `head` is x, y and z, and whose `tail` is the rotation vector.
+# A change is applied on the right, `x.compose(exp(delta))`, so `delta` is measured in the child
+# frame.
+
+import Coefficient
+import Linalg.Mat3
+import Linalg.Mat3.{Mat3}
+import Linalg.Mat6.{Mat6}
+import Linalg.Matrix
+import Linalg.Matrix.{Matrix}
+import Linalg.Vec3
+import Linalg.Vec3.{Vec3}
+import Linalg.Vec6.{Vec6}
+import Math.Numeric.{Num, Real}
+import So3
+import So3.{So3}
+
+## A pose. `==` compares the quaternions of the rotations, as in `Lie.So3`.
+pub opaque type Se3[T](r: So3[T], t: Vec3[T])
+  derive Eq, Show
+
+## The pose of a frame in itself.
+pub fn identity[T: Num]() -> Se3[T] {
+  Se3(r: So3.identity(), t: Vec3.zero())
+}
+
+## The pose that rotates by `rotation`, then moves by `translation`.
+pub fn from_parts[T](rotation: So3[T], translation: Vec3[T]) -> Se3[T] {
+  Se3(r: rotation, t: translation)
+}
+
+pub fn rotation[T](a: Se3[T]) -> So3[T] {
+  a.r
+}
+
+pub fn translation[T](a: Se3[T]) -> Vec3[T] {
+  a.t
+}
+
+## `a_b.compose(b_c)` is `a_c`.
+pub fn compose[T: Real](a: Se3[T], b: Se3[T]) -> Se3[T] {
+  Se3(r: a.r.compose(b.r), t: a.r.act(b.t).add(a.t))
+}
+
+## The inverse of `a_b` is `b_a`.
+pub fn inverse[T: Real](a: Se3[T]) -> Se3[T] {
+  r = a.r.inverse()
+  Se3(r:, t: r.act(a.t).neg())
+}
+
+## The pose of `b` seen from `a`: `a.inverse().compose(b)`. The translations are subtracted first,
+## so poses that are close to each other but far from the origin keep their accuracy.
+pub fn between[T: Real](a: Se3[T], b: Se3[T]) -> Se3[T] {
+  r = a.r.inverse()
+  Se3(r: r.compose(b.r), t: r.act(b.t.sub(a.t)))
+}
+
+## The coordinates in the parent frame of the point `p` of the child frame.
+pub fn act[T: Num](a: Se3[T], p: Vec3[T]) -> Vec3[T] {
+  a.r.act(p).add(a.t)
+}
+
+## The pose as a matrix of 4 rows and 4 columns that multiplies `(x, y, z, 1)`.
+pub fn to_matrix[T: Num](a: Se3[T]) -> Matrix[T] {
+  m = a.r.to_matrix()
+  o: T = Num.zero()
+  Matrix.from_rows(
+    [
+      [m.m00, m.m01, m.m02, a.t.x],
+      [m.m10, m.m11, m.m12, a.t.y],
+      [m.m20, m.m21, m.m22, a.t.z],
+      [o, o, o, Num.one()],
+    ],
+  )
+}
+
+## The pose reached by moving for one unit of time with the constant velocity `v`, given in the
+## moving frame.
+pub fn exp[T: Real](v: Vec6[T]) -> Se3[T] {
+  # The integral of the rotation is the transpose of its right Jacobian.
+  integral = So3.right_jacobian(v.tail).transpose()
+  Se3(r: So3.exp(v.tail), t: integral.mul_vec(v.head))
+}
+
+## The velocity that `exp` takes to `a`, whose rotation vector is that of `So3.log`.
+pub fn log[T: Real](a: Se3[T]) -> Vec6[T] {
+  w = a.r.log()
+  Vec6(head: So3.right_jacobian_inverse(w).transpose().mul_vec(a.t), tail: w)
+}
+
+## `a` moved by `delta`: `a.compose(exp(delta))`.
+pub fn retract[T: Real](a: Se3[T], delta: Vec6[T]) -> Se3[T] {
+  compose(a, exp(delta))
+}
+
+## The change from `a` to `b`: `log(a.between(b))`. `a.retract(a.local(b))` is the pose `b`.
+pub fn local[T: Real](a: Se3[T], b: Se3[T]) -> Vec6[T] {
+  log(between(a, b))
+}
+
+## The matrix that takes a change on the right of `a` to the same change on its left:
+## `a.compose(exp(d))` is `exp(adjoint(a) * d).compose(a)`.
+pub fn adjoint[T: Real](a: Se3[T]) -> Mat6[T] {
+  m = a.r.to_matrix()
+  Mat6(m00: m, m01: cross_matrix(a.t).mul(m), m10: Mat3.zero(), m11: m)
+}
+
+# The matrix that takes `u` to `v.cross(u)`.
+fn cross_matrix[T: Real](v: Vec3[T]) -> Mat3[T] {
+  o: T = Num.zero()
+  Mat3(
+    m00: o,
+    m01: v.z.neg(),
+    m02: v.y,
+    m10: v.z,
+    m11: o,
+    m12: v.x.neg(),
+    m20: v.y.neg(),
+    m21: v.x,
+    m22: o,
+  )
+}
+
+## The derivative of `exp` at `v`: for a small `d`, `exp(v + d)` is about
+## `exp(v).compose(exp(right_jacobian(v) * d))`.
+pub fn right_jacobian[T: Real](v: Vec6[T]) -> Mat6[T] {
+  j = So3.right_jacobian(v.tail)
+  Mat6(m00: j, m01: jacobian_along(v.tail, v.head), m10: Mat3.zero(), m11: j)
+}
+
+## The inverse of `right_jacobian(v)`, the derivative of `log`. The length of the rotation vector must
+## be less than `2π`, where the inverse exists.
+pub fn right_jacobian_inverse[T: Real](v: Vec6[T]) -> Mat6[T] {
+  i = So3.right_jacobian_inverse(v.tail)
+  # The derivative of an inverse `i` is `-i * d * i`, where `d` is that of the matrix itself.
+  block = i.mul(jacobian_along(v.tail, v.head.neg())).mul(i)
+  Mat6(m00: i, m01: block, m10: Mat3.zero(), m11: i)
+}
+
+# The derivative of `So3.right_jacobian(w)` when `w` moves along `u`.
+#
+# It is the upper right block of the Jacobian of `Se3`. With `W` and `U` for the matrices of the
+# cross products with `w` and `u`, that Jacobian is a power series in `[W U; 0 W]`, the same as that
+# of `So3` in `W`. The upper right block of a power of `[W U; 0 W]` is the derivative of the same
+# power of `W` along `U`.
+#
+# With `s` for the square of the angle, `So3.right_jacobian(w)` is `I - b(s) * W + c(s) * W * W`.
+fn jacobian_along[T: Real](w: Vec3[T], u: Vec3[T]) -> Mat3[T] {
+  s = w.norm_squared()
+  # `s` changes by twice this.
+  p = w.dot(u)
+  b = Coefficient.cosine_defect_of_square(s)
+  c = Coefficient.sine_defect_of_square(s)
+  b_change = p.add(p).mul(Coefficient.cosine_defect_slope_of_square(s))
+  half_c_change = p.mul(Coefficient.sine_defect_slope_of_square(s))
+  # The change of `b * W`, and the half of `c * W * W` whose other half is its transpose.
+  linear = cross_matrix(u.scale(b).add(w.scale(b_change)))
+  half = cross_matrix(w).mul(cross_matrix(u.scale(c).add(w.scale(half_c_change))))
+  half.add(half.transpose()).sub(linear)
+}
+
+## The covariance of a change measured in the child frame, as this module does, expressed along the
+## axes of the parent frame, as `geometry_msgs/PoseWithCovariance` of ROS does. To first order.
+pub fn covariance_in_parent[T: Num](a: Se3[T], covariance: Mat6[T]) -> Mat6[T] {
+  conjugated(a.r, covariance)
+}
+
+## The inverse of `covariance_in_parent`.
+pub fn covariance_in_child[T: Real](a: Se3[T], covariance: Mat6[T]) -> Mat6[T] {
+  conjugated(a.r.inverse(), covariance)
+}
+
+# `[M 0; 0 M] * covariance * [M 0; 0 M]^T` for the matrix `M` of `r`, block by block.
+fn conjugated[T: Num](r: So3[T], covariance: Mat6[T]) -> Mat6[T] {
+  m = r.to_matrix()
+  transposed = m.transpose()
+  turned = |block: Mat3[T]| m.mul(block).mul(transposed)
+  Mat6(
+    m00: turned(covariance.m00),
+    m01: turned(covariance.m01),
+    m10: turned(covariance.m10),
+    m11: turned(covariance.m11),
+  )
+}
