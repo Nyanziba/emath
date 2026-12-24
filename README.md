@@ -11,6 +11,8 @@
 | `lie` | 平面の回転 `So2` と姿勢 `Se2`、空間の回転 `So3` と姿勢 `Se3` | 作成中 |
 | [`sparse`](sparse/README.md) | 対称な疎行列と、その連立方程式。少しずつ増えるものも解ける | 作成中 |
 
+`sparse` が連立方程式を解く流れは、[docs/sparse-solve.md](docs/sparse-solve.md) で説明しています。
+
 因子グラフと最適化は [emela-factor-graph](https://github.com/Nyanziba/emela-factor-graph) にあります。経路生成、制御、SLAM は、`emela-robotics` に置く予定です。
 
 座標系、単位、並び順は ROS 2 に合わせています。
