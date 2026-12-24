@@ -83,7 +83,9 @@ pub fn transpose[T](m: Mat6[T]) -> Mat6[T] {
 ## This does not find every singular matrix: rounding often leaves a small number in place of the 0,
 ## and the elements of the inverse are then very large.
 ##
-## The inverse of a covariance is the information matrix, and the other way around.
+## The inverse of a covariance is the information matrix, and the other way around. Rounding makes
+## the two halves of the inverse of a symmetric matrix differ. What reads only one half, as `Cholesky`
+## does, needs the average of the inverse and its transpose: `i.add(i.transpose()).scale(0.5)`.
 pub fn inverse[T: Real](m: Mat6[T]) -> Option[Mat6[T]] {
   Lu.factor(to_dense(m)).inverse().map(|i| from_dense(i))
 }

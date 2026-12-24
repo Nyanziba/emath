@@ -1,3 +1,4 @@
+import Cholesky
 import Mat3.{Mat3}
 import Mat6.{Mat6}
 import Matrix.{Matrix}
@@ -107,4 +108,29 @@ fn some_matrices_have_no_inverse() {
   # The upper half equals the lower half.
   assert Mat6(m00: one, m01: one, m10: one, m11: one).inverse() == None
   assert Mat6.identity().scale(0.0 / 0.0).inverse() == None
+}
+
+# The variances 0.001 and 1000000, on axes that lean. The two halves of the inverse differ by more
+# than 1.0e-6, its least eigenvalue, and `Cholesky` finds that the lower half alone belongs to no
+# positive definite matrix.
+@test
+fn the_inverse_of_a_covariance_is_averaged_for_cholesky() {
+  # A rotation, times 25.
+  turn = floats(
+    Mat3(m00: -15, m01: -12, m02: 16, m10: 20, m11: -9, m12: 12, m20: 0, m21: 20, m22: 15),
+  )
+  on = |a: Float, b: Float, c: Float| {
+    turn.mul(Mat3.diagonal(Vec3(x: a, y: b, z: c))).mul(turn.transpose()).scale(1.0 / 625.0)
+  }
+  both = |head: Mat3[Float], tail: Mat3[Float]| {
+    Mat6(m00: head, m01: Mat3.zero(), m10: Mat3.zero(), m11: tail)
+  }
+  covariance = both(on(1.0e-3, 1.0e-3, 1.0e6), on(1.0e6, 1.0e6, 1.0e3))
+  information = both(on(1.0e3, 1.0e3, 1.0e-6), on(1.0e-6, 1.0e-6, 1.0e-3))
+  average = covariance.inverse().map(|i| i.add(i.transpose()).scale(0.5))
+  difference = average.map(|found| dense(found.sub(information)).norm())
+  assert difference.map(|d| d < 1.0e-3) == Some(True)
+  # The product of the eigenvalues 1.0e3, 1.0e3, 1.0e-6, 1.0e-6, 1.0e-6 and 1.0e-3.
+  determinant = average.and_then(|a| Cholesky.factor(dense(a))).map(|c| c.determinant())
+  assert determinant.map(|d| Float.abs(d / 1.0e-15 - 1.0) < 1.0e-6) == Some(True)
 }
