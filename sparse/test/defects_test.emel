@@ -1,0 +1,86 @@
+import Element.{Element}
+import Elimination
+import Elimination.{Factored, Stuck}
+import Growing
+import Linalg.Mat3
+import Linalg.Mat3.{Mat3}
+import Linalg.Vec3
+import Std.Cause
+import Std.Exit
+import Std.Exit.{Failure, Success}
+import Structure
+
+# The message of the defect in `f`, or nothing.
+fn defect[A](f: fn() -> A fails {} uses {}) -> String {
+  Exit.attempt(f) match {
+    Success(_) -> ""
+    Failure(c) -> Cause.to_string(c)
+  }
+}
+
+# An element with so many tiles and vectors.
+fn element(tiles: Int, vectors: Int) -> Element {
+  one: Mat3[Float] = Mat3.identity()
+  Element(
+    tiles: List.range(0, tiles).map(|_| one),
+    vectors: List.range(0, vectors).map(|_| Vec3.zero()),
+  )
+}
+
+@test
+fn refuses_unknowns_that_are_not_there() {
+  message = "defect: Structure.analyze was given an unknown that is not among the 2"
+  [[[0, 2]], [[0], [-1, 0]]].each(|cliques| {
+    assert defect(|| Structure.analyze([1, 1], cliques)) == message
+  })
+}
+
+@test
+fn refuses_unknowns_without_tiles() {
+  assert defect(|| Structure.analyze([1, 1, 0], [[0, 1], [1, 2]]))
+    == "defect: Structure.analyze was given the sizes [1, 1, 0]"
+  assert defect(|| Growing.empty().with_unknowns([1, 0]))
+    == "defect: Growing.with_unknowns was given the sizes [1, 0]"
+}
+
+@test
+fn refuses_what_a_growing_system_does_not_have() {
+  s = Growing.empty().with_unknowns([1])
+  assert defect(|| s.with_elements([([1], element(1, 1))]))
+    == "defect: Growing.with_elements was given an unknown that is not among the 1"
+  assert defect(|| s.with_elements([([0], element(1, 1))]).inverse_blocks([0]))
+    == "defect: Growing.inverse_blocks: the system is not solved yet"
+}
+
+@test
+fn refuses_elements_that_do_not_fit() {
+  message = "defect: Elimination.fill was given elements that do not fit the structure"
+  s = Structure.analyze([1, 1], [[0, 1], [1]])
+  found = |counts: List[(Int, Int)]| {
+    defect(|| Elimination.fill(s, counts.map(|(tiles, vectors)| element(tiles, vectors))))
+  }
+  assert found([(3, 2), (1, 1)]) == ""
+  # An element too few and one too many, and then one with too few and too many tiles and vectors.
+  [
+    [(3, 2)],
+    [(3, 2), (1, 1), (0, 0)],
+    [(2, 2), (1, 1)],
+    [(3, 2), (2, 1)],
+    [(3, 1), (1, 1)],
+    [(3, 2), (1, 2)],
+  ].each(|counts| {
+    assert found(counts) == message
+  })
+}
+
+@test
+fn refuses_a_right_side_that_does_not_fit() {
+  s = Structure.analyze([1, 1], [[0], [1]])
+  Elimination.factor(Elimination.fill(s, [element(1, 1), element(1, 1)]), 0.0) match {
+    Factored(f) -> [1, 3].each(|count| {
+      assert defect(|| Elimination.solve_for(f, List.range(0, count).map(|_| Vec3.zero())))
+        == "defect: Elimination.solve_for was given #{count} tiles for 2"
+    })
+    Stuck(_) -> assert False
+  }
+}

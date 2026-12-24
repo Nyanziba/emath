@@ -2,12 +2,15 @@ import Element.{Element}
 import Elimination
 import Elimination.{Solved, Undetermined}
 import Linalg.Cholesky
+import Linalg.Mat3
 import Linalg.Mat3.{Mat3}
 import Linalg.Matrix
 import Linalg.Matrix.{Matrix}
+import Linalg.Vec3
 import Linalg.Vec3.{Vec3}
 import Linalg.Vector
 import Linalg.Vector.{Vector}
+import Std.Array
 import Structure
 
 # A system made of random elements. Each gets a positive definite matrix of its own.
@@ -168,4 +171,50 @@ fn agrees_with_the_dense_solution_when_damped() {
   cases().each(|c| {
     assert difference(c, 0.5) < 1.0e-13
   })
+}
+
+@test
+fn names_the_tile_that_is_open() {
+  # Unknown 2 is eliminated first, so no tile is at the place of its number. Nothing holds the
+  # second tile of unknown 0.
+  one: Mat3[Float] = Mat3.identity()
+  (zero, none) = (one.scale(0.0), Vec3.zero())
+  system = Elimination.fill(
+    Structure.analyze([2, 1, 1], [[0, 1], [2]]),
+    [
+      Element(tiles: [one, zero, zero, zero, zero, one], vectors: [none, none, none]),
+      Element(tiles: [one], vectors: [none]),
+    ],
+  )
+  open = Elimination.solve(system, 0.0) match {
+    Undetermined(t) -> t
+    Solved(_)       -> -1
+  }
+  assert open == 1
+}
+
+@test
+fn finds_an_open_pair_beside_what_is_held() {
+  # A strong spring between the unknowns 0 and 1, which nothing holds. The unknown 2 is held, and is
+  # so large that it is a front of its own. Only the elements tell how large the tile of 1 was
+  # before the elimination of 0.
+  one: Mat3[Float] = Mat3.identity()
+  (zero, none) = (one.scale(0.0), Vec3.zero())
+  (strong, back) = (one.scale(5.0e6), one.scale(-5.0e6))
+  # The first tile is that of the unknown 1, which this element lists but does not touch.
+  held = List.range(0, 8).flat_map(
+    |i| List.range(0, i + 1).map(|j| if i == j && i > 0 { one } else { zero }),
+  )
+  system = Elimination.fill(
+    Structure.analyze_part(Array.from_list([1, 1, 7]), [[0, 1], [1, 2]], [], [2]),
+    [
+      Element(tiles: [strong, back, strong], vectors: [none, none]),
+      Element(tiles: held, vectors: List.range(0, 8).map(|_| none)),
+    ],
+  )
+  open = Elimination.solve(system, 0.0) match {
+    Undetermined(t) -> t
+    Solved(_)       -> -1
+  }
+  assert open == 1
 }

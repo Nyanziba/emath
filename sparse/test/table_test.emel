@@ -1,0 +1,18 @@
+import Table
+
+@test
+fn keeps_what_it_holds_when_it_grows() {
+  # A leaf holds 128. The table grows within one leaf, by one, and by several at once.
+  [10, 128, 129, 140, 600].fold((Table.empty(), 0), |(t, held), size| {
+    t1 = Table.grown(t, size, -1)
+    assert List.range(0, size).all(|i| Table.at(t1, i) == (if i < held { i } else { -1 }))
+    (List.range(held, size).fold(t1, |t2, i| Table.set(t2, i, i)), size)
+  })
+  ()
+}
+
+@test
+fn puts_the_new_one_first() {
+  t = Table.push(Table.push(Table.repeat([], 3), 1, 7), 1, 8)
+  assert List.range(0, 3).map(|i| Table.at(t, i)) == [[], [8, 7], []]
+}
