@@ -1,0 +1,181 @@
+# The LU factorization of a square matrix with partial pivoting, `P * A = L * U`: for a system of
+# equations whose matrix has no special form.
+#
+# ```emela
+# import Linalg.Lu
+#
+# fn solve(a: Matrix[Float], b: Vector[Float]) -> Option[Vector[Float]] {
+#   Lu.factor(a).solve(b)
+# }
+# ```
+#
+# The array of the matrix is overwritten column by column. In each loop that writes it, it is the
+# last argument and one element is written per turn: the JS target then copies it only once.
+
+import Math.Numeric.{Num, Real}
+import Matrix.{Matrix}
+import Std.Array
+import Std.Array.{Array}
+import Vector.{Vector}
+import Matrix
+import Scaling
+import Vector
+
+## The factors of a matrix. `both` holds `U` and, below the diagonal, `L` without its diagonal of 1.
+## Row `i` of `P * A` is row `origins[i]` of `A`.
+pub opaque type Lu[T](both: Matrix[T], origins: Array[Int], odd: Bool)
+  derive Eq, Show
+
+## Factors `a`. Works for a singular matrix too: `solve` and `inverse` then give `None`. A defect if
+## `a` is not square.
+pub fn factor[T: Real](a: Matrix[T]) -> Lu[T] {
+  (rows, columns) = a.size()
+  if rows != columns {
+    panic("Lu.factor was given a matrix of #{rows} by #{columns}")
+  }
+  factor_from(0, rows, a.to_array(), Array.from_list(List.range(0, rows)), False)
+}
+
+# `k` is the column whose elements below the diagonal are eliminated next.
+fn factor_from[T: Real](k: Int, n: Int, a: Array[T], origins: Array[Int], odd: Bool) -> Lu[T] {
+  if k == n {
+    Lu(both: Matrix.from_array(n, n, a), origins:, odd:)
+  } else {
+    p = pivot_row(a, n, k)
+    if p == k {
+      factor_from(k + 1, n, eliminate(a, n, k), origins, odd)
+    } else {
+      swapped = eliminate(swap(a, k * n, p * n, n), n, k)
+      factor_from(k + 1, n, swapped, swap(origins, k, p, 1), !odd)
+    }
+  }
+}
+
+# The row, from `k` down, whose element in column `k` is the largest. The first of equal ones.
+fn pivot_row[T: Real](a: Array[T], n: Int, k: Int) -> Int {
+  loop go(i: k + 1, best: k, most: Scaling.absolute(at(a, k * n + k))) {
+    if i == n {
+      best
+    } else {
+      size = Scaling.absolute(at(a, i * n + k))
+      if most.less_than(size) { go(i + 1, i, size) } else { go(i + 1, best, most) }
+    }
+  }
+}
+
+# Exchanges the `count` elements from `p` and those from `q`. One loop does both halves: a loop that
+# writes an array takes a copy of it on js.
+fn swap[A](values: Array[A], p: Int, q: Int, count: Int) -> Array[A] {
+  held = Array.from_list(List.range(0, count).map(|i| at(values, p + i)))
+  loop go(i: 0, values:) {
+    if i < count {
+      go(i + 1, Array.set(values, p + i, at(values, q + i)))
+    } else if i < 2 * count {
+      go(i + 1, Array.set(values, q + i - count, at(held, i - count)))
+    } else {
+      values
+    }
+  }
+}
+
+# Takes multiples of row `k` from the rows below it, and keeps each multiplier in the place of the
+# element that becomes 0. A pivot of 0 means that the elements below it are 0 as well.
+fn eliminate[T: Real](a: Array[T], n: Int, k: Int) -> Array[T] {
+  pivot = at(a, k * n + k)
+  if is_zero(pivot) {
+    a
+  } else {
+    loop go(i: k + 1, j: k, multiplier: Num.zero(), a:) {
+      if i == n {
+        a
+      } else if j == n {
+        go(i + 1, k, multiplier, a)
+      } else if j == k {
+        found = at(a, i * n + k).div(pivot)
+        go(i, j + 1, found, Array.set(a, i * n + k, found))
+      } else {
+        next = at(a, i * n + j).sub(multiplier.mul(at(a, k * n + j)))
+        go(i, j + 1, multiplier, Array.set(a, i * n + j, next))
+      }
+    }
+  }
+}
+
+# Not the opposite of `Scaling.is_nonzero`, which is also `False` for a value that is not a number:
+# such a pivot has to spread, so that `solve` gives `None`.
+fn is_zero[T: Real](x: T) -> Bool {
+  !Scaling.is_nonzero(x) && x.less_than(Num.one())
+}
+
+fn at[A](values: Array[A], index: Int) -> A {
+  Array.get(values, index) match {
+    Some(x) -> x
+    None    -> panic("the index #{index} is out of range")
+  }
+}
+
+## `L`, with 1 on the diagonal and 0 above it.
+pub fn lower[T: Num](lu: Lu[T]) -> Matrix[T] {
+  (n, _) = lu.both.size()
+  a = lu.both.to_array()
+  Matrix.tabulate(
+    n,
+    n,
+    |i, j| if j < i { at(a, i * n + j) } else if i == j { Num.one() } else { Num.zero() },
+  )
+}
+
+## `U`, with 0 below the diagonal.
+pub fn upper[T: Num](lu: Lu[T]) -> Matrix[T] {
+  (n, _) = lu.both.size()
+  a = lu.both.to_array()
+  Matrix.tabulate(n, n, |i, j| if j < i { Num.zero() } else { at(a, i * n + j) })
+}
+
+## The rows of `A` in the order of the rows of `P * A`.
+pub fn order[T](lu: Lu[T]) -> List[Int] {
+  Array.to_list(lu.origins)
+}
+
+## The solution `x` of `A * x = b`. `None` if a pivot is 0 or not a number. This does not find every
+## singular matrix: rounding often leaves a small number in place of the 0, and the answer then has
+## very large elements, as it does for a matrix that is only nearly singular. A defect if `b` does
+## not have the size of `A`.
+pub fn solve[T: Real](lu: Lu[T], b: Vector[T]) -> Option[Vector[T]] {
+  (n, _) = lu.both.size()
+  if b.size() != n {
+    panic("Lu.solve was given #{n} by #{n} and a vector of #{b.size()}")
+  }
+  values = b.to_array()
+  ordered = Vector.from_array(Array.map(lu.origins, |i| at(values, i)))
+  lu.both.solve_upper(lu.both.solve_unit_lower(ordered))
+}
+
+## The inverse of `A`. `None` if a pivot is 0 or not a number, as for `solve`, which is the faster
+## and more accurate way to a solution.
+pub fn inverse[T: Real](lu: Lu[T]) -> Option[Matrix[T]] {
+  (n, _) = lu.both.size()
+  one: T = Num.one()
+  loop go(j: n - 1, columns: []) {
+    if j < 0 {
+      # The columns found are the rows of the transpose.
+      Some(if n == 0 { lu.both } else { Matrix.from_rows(columns).transpose() })
+    } else {
+      solve(lu, Vector.tabulate(n, |i| if i == j { one } else { Num.zero() })) match {
+        Some(x) -> go(j - 1, [x.to_list(), ..columns])
+        None    -> None
+      }
+    }
+  }
+}
+
+## The determinant of `A`.
+pub fn determinant[T: Real](lu: Lu[T]) -> T {
+  (n, _) = lu.both.size()
+  a = lu.both.to_array()
+  one: T = Num.one()
+  product = loop go(i: 0, acc: one) {
+    if i == n { acc } else { go(i + 1, acc.mul(at(a, i * n + i))) }
+  }
+  if lu.odd { product.neg() } else { product }
+}

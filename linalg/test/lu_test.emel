@@ -1,0 +1,151 @@
+import Vector.{Vector}
+import Matrix.{Matrix}
+import Vector
+import Matrix
+import Lu
+
+fn known() -> Matrix[Float] {
+  Matrix.from_rows(
+    [[2.0, -1.0, 3.0, 0.5], [4.0, 0.25, -2.0, 7.0], [-6.0, 5.0, 1.0, 1.0], [0.125, 8.0, -3.0, 2.0]],
+  )
+}
+
+# Elements from -8 to 8 that differ for each `seed`. The small modulus also makes equal pivots.
+fn scattered(rows: Int, columns: Int, seed: Int) -> Matrix[Float] {
+  Matrix.tabulate(
+    rows,
+    columns,
+    |i, j| Float.from_int(
+      (seed * 7919 + i * 104729 + j * 1299709 + i * j * 31 * seed) % 1009 % 17 - 8,
+    ),
+  )
+}
+
+fn largest(m: Matrix[Float]) -> Float {
+  m.to_rows().flat_map(|row| row).fold(0.0, |acc, x| Float.max(acc, Float.abs(x)))
+}
+
+fn as_column(v: Vector[Float]) -> Matrix[Float] {
+  Matrix.from_array(v.size(), 1, v.to_array())
+}
+
+fn reordered(a: Matrix[Float], order: List[Int]) -> Matrix[Float] {
+  rows = order.map(
+    |i| a.row(i) match {
+      Some(row) -> row.to_list()
+      None      -> panic("no row #{i}")
+    },
+  )
+  Matrix.from_rows(rows)
+}
+
+@test
+fn lu_of_a_known_matrix() {
+  a = known()
+  lu = Lu.factor(a)
+  # The order is that of Eigen 5.0. The determinant and the solution were found with exact fractions.
+  assert lu.order() == [2, 3, 0, 1]
+  assert Float.abs(lu.determinant() + 1179.046875) < 1.0e-12 * 1179.0
+  b = Vector.from_list([1.0, -2.0, 3.0, 0.5])
+  exact = Vector.from_list(
+    [-0.17932917213321142, 0.2813713407280775, 0.5525782212857313, -0.0354099577253873],
+  )
+  assert lu.solve(b).map(|x| x.sub(exact).norm() < 1.0e-15) == Some(True)
+}
+
+@test
+fn lu_multiplies_back() {
+  List.range(1, 13).each(
+    |n| List.range(1, 6).each(|seed| {
+      a = scattered(n, n, seed)
+      lu = Lu.factor(a)
+      difference = lu.lower().mul(lu.upper()).sub(reordered(a, lu.order()))
+      assert largest(difference) < 1.0e-13 * Float.from_int(n)
+      assert largest(lu.lower()) == 1.0
+    }),
+  )
+}
+
+@test
+fn lu_exchanges_rows_when_the_first_pivot_is_zero() {
+  lu = Lu.factor(Matrix.from_rows([[0.0, 2.0], [3.0, 4.0]]))
+  assert lu.order() == [1, 0]
+  assert lu.determinant() == -6.0
+  assert lu.solve(Vector.from_list([2.0, 7.0])) == Some(Vector.from_list([1.0, 1.0]))
+  # Three rows in a cycle are two exchanges, so the sign stays.
+  cycle = Matrix.from_rows([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
+  assert Lu.factor(cycle).determinant() == 1.0
+  assert Lu.factor(cycle).inverse() == Some(cycle.transpose())
+}
+
+@test
+fn lu_of_a_singular_matrix() {
+  a = Matrix.from_rows([[1.0, 2.0, 3.0], [2.0, 4.0, 6.0], [1.0, 0.0, 1.0]])
+  lu = Lu.factor(a)
+  assert lu.determinant() == 0.0
+  assert lu.solve(Vector.from_list([1.0, 2.0, 3.0])) == None
+  assert lu.inverse() == None
+  assert lu.lower().mul(lu.upper()) == reordered(a, lu.order())
+  assert Lu.factor(Matrix.from_rows([[0.0, 1.0], [0.0, 2.0]])).inverse() == None
+}
+
+@test
+fn lu_of_what_is_not_a_number() {
+  nan = 0.0 / 0.0
+  b = Vector.from_list([1.0, 1.0])
+  assert Lu.factor(Matrix.from_rows([[nan, 1.0], [1.0, 1.0]])).solve(b) == None
+  assert Lu.factor(Matrix.from_rows([[1.0, nan], [1.0, 1.0]])).solve(b) == None
+  assert Lu.factor(Matrix.from_rows([[1.0, 1.0], [nan, 1.0]])).solve(b) == None
+}
+
+@test
+fn lu_of_an_empty_matrix() {
+  a: Matrix[Float] = Matrix.zeros(0, 0)
+  assert Lu.factor(a).determinant() == 1.0
+  assert Lu.factor(a).inverse() == Some(a)
+}
+
+@test
+fn lu_inverse() {
+  a = known()
+  found = Lu.factor(a).inverse().map(|x| largest(a.mul(x).sub(Matrix.identity(4))) < 1.0e-14)
+  assert found == Some(True)
+}
+
+@test
+fn triangles_read_only_their_own_side() {
+  a = Matrix.from_rows([[2.0, 50.0, 60.0], [1.0, 4.0, 70.0], [3.0, 5.0, 8.0]])
+  x = Vector.from_list([1.0, -2.0, 3.0])
+  assert a.solve_lower(Vector.from_list([2.0, -7.0, 17.0])) == Some(x)
+  assert a.solve_unit_lower(Vector.from_list([1.0, -1.0, -4.0])) == x
+  assert a.solve_upper(Vector.from_list([82.0, 202.0, 24.0])) == Some(x)
+  flat = Matrix.from_rows([[1.0, 1.0], [1.0, 0.0]])
+  assert flat.solve_lower(Vector.from_list([1.0, 1.0])) == None
+  assert flat.solve_upper(Vector.from_list([1.0, 1.0])) == None
+}
+
+@test
+fn solving_does_not_change_the_right_side() {
+  b = Vector.from_list([2.0, 7.0])
+  a = Matrix.from_rows([[0.0, 2.0], [3.0, 4.0]])
+  first = Lu.factor(a).solve(b)
+  assert b == Vector.from_list([2.0, 7.0])
+  assert a == Matrix.from_rows([[0.0, 2.0], [3.0, 4.0]])
+  assert Lu.factor(a).solve(b) == first
+}
+
+@test
+fn rows_columns_and_stacks() {
+  a = Matrix.from_rows([[1, 2, 3], [4, 5, 6]])
+  assert a.row(1).map(Vector.to_list) == Some([4, 5, 6])
+  assert a.column(2).map(Vector.to_list) == Some([3, 6])
+  assert a.row(2) == None
+  assert a.column(-1) == None
+  assert a.hstack(Matrix.from_rows([[7], [8]])).to_rows() == [[1, 2, 3, 7], [4, 5, 6, 8]]
+  assert a.vstack(Matrix.from_rows([[7, 8, 9]])).to_rows() == [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+  assert a.map(|x| x % 2 == 0).to_rows() == [[False, True, False], [True, False, True]]
+  assert Matrix.from_array(3, 2, a.to_array()).to_rows() == [[1, 2], [3, 4], [5, 6]]
+  assert Matrix.from_rows([[1, 2], [3, 4]]).trace() == 5
+  assert Matrix.from_rows([[1.0, -2.0], [2.0, 4.0]]).norm() == 5.0
+  assert as_column(Vector.from_list([1.0])).neg().to_rows() == [[-1.0]]
+}

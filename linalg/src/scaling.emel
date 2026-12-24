@@ -3,6 +3,9 @@
 # one comparison.
 
 import Math.Numeric.{Num, Real}
+import Std.Array
+import Std.Array.{Array}
+import Kernel
 
 ## Whether the size of `x`, a product of up to three components, is neither so large nor so small
 ## that rounding or overflow spoils it. `False` for 0 and for a value that is not a number.
@@ -21,6 +24,101 @@ pub fn largest[T: Real](xs: List[T]) -> T {
   })
 }
 
-fn absolute[T: Real](x: T) -> T {
+## `largest` for an array.
+pub fn largest_in[T: Real](xs: Array[T]) -> T {
+  zero: T = Num.zero()
+  loop go(i: 0, most: zero) {
+    if i == Array.size(xs) {
+      most
+    } else {
+      size = absolute(Kernel.at(xs, i))
+      go(i + 1, if most.less_than(size) { size } else { most })
+    }
+  }
+}
+
+## What to divide `values` by so that the squares of the elements neither overflow nor are lost: the
+## largest magnitude if it is out of range, and otherwise 1.
+pub fn divisor_of[T: Real](values: Array[T]) -> T {
+  largest = largest_in(values)
+  if Real.less_than(Num.zero(), largest) && !in_range(largest.mul(largest)) {
+    largest
+  } else {
+    Num.one()
+  }
+}
+
+## The square root of `x * x + y * y`, also where a square would overflow or be lost.
+pub fn length_of[T: Real](x: T, y: T) -> T {
+  square = x.mul(x).add(y.mul(y))
+  if in_range(square) {
+    Real.sqrt(square)
+  } else {
+    a = absolute(x)
+    b = absolute(y)
+    most = if a.less_than(b) { b } else { a }
+    if Real.less_than(Num.zero(), most) {
+      p = x.div(most)
+      q = y.div(most)
+      most.mul(Real.sqrt(p.mul(p).add(q.mul(q))))
+    } else {
+      # Zeros, or a value that is not a number.
+      a.add(b)
+    }
+  }
+}
+
+## The order of two values that are numbers.
+pub fn compare[T: Real](x: T, y: T) -> Ordering {
+  if x.less_than(y) { Less } else if y.less_than(x) { Greater } else { Equal }
+}
+
+## The magnitude of `x`.
+pub fn absolute[T: Real](x: T) -> T {
   if x.less_than(Num.zero()) { x.neg() } else { x }
+}
+
+## `False` for 0 and for a value that is not a number.
+pub fn is_nonzero[T: Real](x: T) -> Bool {
+  zero: T = Num.zero()
+  x.less_than(zero) || zero.less_than(x)
+}
+
+## Whether `x` is not a number.
+pub fn is_nan[T: Real](x: T) -> Bool {
+  !Real.less_than(Num.zero(), x) && !x.less_than(Num.one())
+}
+
+## Whether none of `values` is infinite or not a number.
+pub fn all_finite[T: Real](values: Array[T]) -> Bool {
+  loop go(i: 0) {
+    if i == Array.size(values) {
+      True
+    } else {
+      x = Kernel.at(values, i)
+      # The difference of two infinite values is not a number.
+      !is_nan(x.sub(x)) && go(i + 1)
+    }
+  }
+}
+
+## The distance from 1 to the next number above it.
+pub fn epsilon[T: Real]() -> T {
+  one: T = Num.one()
+  half: T = Real.from_float(0.5)
+  loop go(e: one) {
+    next = e.mul(half)
+    if one.less_than(one.add(next)) { go(next) } else { e }
+  }
+}
+
+## What is lost in the size `n` next to a value of the size `size`: a smaller value is as good as 0.
+pub fn negligible[T: Real](size: T, n: Int) -> T {
+  size.mul(epsilon()).mul(Real.from_int(n))
+}
+
+## Whether the magnitude of `x` is at most `least`. `False` if either is not a number.
+pub fn is_at_most[T: Real](x: T, least: T) -> Bool {
+  size = absolute(x)
+  !least.less_than(size) && !is_nan(size) && !is_nan(least)
 }

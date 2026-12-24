@@ -1,0 +1,193 @@
+# The QR factorization of a matrix with its columns in another order, `A * P = Q * R`: for the rank
+# of a matrix, and for least squares when the columns may be dependent.
+#
+# ```emela
+# import Linalg.PivotedQr
+#
+# fn fit(a: Matrix[Float], b: Vector[Float]) -> Vector[Float] {
+#   PivotedQr.factor(a).solve(b)
+# }
+# ```
+#
+# Each step takes the column whose part below the rows done so far is the longest. The diagonal of
+# `R` then falls in size, and what is left when it becomes as small as the rounding is as good as 0.
+
+import Math.Numeric.{Num, Real}
+import Householder.{Reflection}
+import Matrix.{Matrix}
+import Qr.{Qr}
+import Std.Array
+import Std.Array.{Array}
+import Vector.{Vector}
+import Householder
+import Kernel
+import Matrix
+import Qr
+import Scaling
+import Vector
+
+## The factors of a matrix of any size. `trapezoid` is `R`. Column `k` of `A * P` is column
+## `origins[k]` of `A`. The first `independent` rows of `R` count, and the others are as good as 0.
+## `across` factors the transpose of those rows if they are fewer than the columns.
+pub opaque type PivotedQr[T](
+  size: Int,
+  reflections: List[Reflection[T]],
+  trapezoid: Matrix[T],
+  origins: Array[Int],
+  independent: Int,
+  across: Option[Qr[T]],
+)
+
+# A column of `A`. `above` holds its elements of `R` so far, the last one first, and `below` the part
+# that the next reflections change. `square` is the square of the length of `below`, and `measured`
+# is what it was when it was last computed from the elements.
+type Column[T](origin: Int, above: List[T], below: Array[T], square: T, measured: T)
+
+## Factors `a`.
+pub fn factor[T: Real](a: Matrix[T]) -> PivotedQr[T] {
+  (rows, columns) = a.size()
+  values = a.to_array()
+  scale = Scaling.divisor_of(values)
+  scaled = Array.from_list(
+    List.range(0, Array.size(values)).map(|i| Kernel.at(values, i).div(scale)),
+  )
+  start = List.range(0, columns).map(|j| {
+    x = Householder.column_of(scaled, rows, columns, j)
+    square = Kernel.dot(x, 0, x, 0, rows)
+    Column(origin: j, above: [], below: x, square:, measured: square)
+  })
+  steps = Int.min(rows, columns)
+  slack = Real.sqrt(Scaling.epsilon())
+  loop go(k: 0, left: start, done: [], reflections: []) {
+    if k == steps {
+      finish(rows, steps, reflections.reverse(), done.reverse().append(left), scale)
+    } else {
+      best = longest(left)
+      (h, pivot) = Householder.reflection_of(best.below)
+      others = left.filter(|c: Column[T]| c.origin != best.origin).map(|c| reflect(h, c, slack))
+      go(k + 1, others, [Column(above: [pivot, ..best.above], ..best), ..done], [h, ..reflections])
+    }
+  }
+}
+
+# A column with a value that is not a number comes first, so that the value reaches every result.
+fn longest[T: Real](left: List[Column[T]]) -> Column[T] {
+  left match {
+    [] -> panic("there is no column left")
+    [first, ..more] -> more.fold(
+      first,
+      |best, c| if best.square.less_than(c.square)
+        || Scaling.is_nan(c.square) && !Scaling.is_nan(best.square) {
+        c
+      } else {
+        best
+      },
+    )
+  }
+}
+
+# The square of the length falls by the square of the element that goes to `R`. Once most of it is
+# gone, the difference has lost its digits, and it is computed from the elements.
+fn reflect[T: Real](h: Reflection[T], c: Column[T], slack: T) -> Column[T] {
+  r = Householder.reflect(h, c.below)
+  above = [r.first, ..c.above]
+  square = c.square.sub(r.first.mul(r.first))
+  if c.measured.mul(slack).less_than(square) {
+    Column(origin: c.origin, above:, below: r.rest, square:, measured: c.measured)
+  } else {
+    found = Kernel.dot(r.rest, 0, r.rest, 0, Array.size(r.rest))
+    Column(origin: c.origin, above:, below: r.rest, square: found, measured: found)
+  }
+}
+
+fn finish[T: Real](
+  rows: Int,
+  steps: Int,
+  reflections: List[Reflection[T]],
+  columns: List[Column[T]],
+  scale: T,
+) -> PivotedQr[T] {
+  n = columns.length()
+  zero: T = Num.zero()
+  parts = columns.map(|c| {
+    x = Array.from_list(c.above.reverse())
+    known = Array.size(x)
+    Array.from_list(
+      List.range(0, steps).map(|i| if i < known { Kernel.at(x, i).mul(scale) } else { zero }),
+    )
+  })
+  # The columns are the rows of the transpose.
+  trapezoid = Matrix.from_array(n, steps, Array.concat(parts)).transpose()
+  independent = count_pivots(trapezoid.to_array(), steps, n)
+  across = if independent == n {
+    None
+  } else {
+    top = Matrix.from_array(independent, n, Array.slice(trapezoid.to_array(), 0, independent * n))
+    Some(Qr.factor(top.transpose()))
+  }
+  PivotedQr(
+    size: rows,
+    reflections:,
+    trapezoid:,
+    origins: Array.from_list(columns.map(|c| c.origin)),
+    independent:,
+    across:,
+  )
+}
+
+# How many elements of the diagonal are not negligible next to the first. All of them if the first
+# is not a number.
+fn count_pivots[T: Real](r: Array[T], steps: Int, n: Int) -> Int {
+  if steps == 0 {
+    0
+  } else {
+    least = Scaling.negligible(Scaling.absolute(Kernel.at(r, 0)), steps)
+    loop go(k: 0) {
+      if k == steps || Scaling.is_at_most(Kernel.at(r, k * n + k), least) { k } else { go(k + 1) }
+    }
+  }
+}
+
+## The rank of `A`: how many of its columns are independent as far as the rounding can tell. An
+## element of the diagonal of `R` does not count if it is at most the first one times the distance
+## from 1 to the next number, times the number of rows or of columns, whichever is less.
+pub fn rank[T](q: PivotedQr[T]) -> Int {
+  q.independent
+}
+
+## `R`: as many rows as `A` has rows or columns, whichever is less, and as many columns as `A` has.
+pub fn upper[T](q: PivotedQr[T]) -> Matrix[T] {
+  q.trapezoid
+}
+
+## The columns of `Q` that belong to `R`, each of the length 1 and at right angles to the others.
+pub fn orthogonal[T: Real](q: PivotedQr[T]) -> Matrix[T] {
+  (steps, _) = q.trapezoid.size()
+  Householder.orthogonal(q.reflections, steps, q.size)
+}
+
+## The columns of `A` in the order of the columns of `A * P`.
+pub fn order[T](q: PivotedQr[T]) -> List[Int] {
+  Array.to_list(q.origins)
+}
+
+## The `x` that makes the length of `A * x - b` smallest, and the shortest such `x` if there are more
+## than one, which is so when the rank is less than the number of columns. A defect if `b` does not
+## have as many elements as `A` has rows.
+pub fn solve[T: Real](q: PivotedQr[T], b: Vector[T]) -> Vector[T] {
+  (_, n) = q.trapezoid.size()
+  if b.size() != q.size {
+    panic("PivotedQr.solve was given #{q.size} by #{n} and a vector of #{b.size()}")
+  }
+  (c, _) = Householder.reflect_all(q.reflections, b.to_array())
+  known = Array.slice(c, 0, q.independent)
+  y = q.across match {
+    None -> Kernel.solve_upper(q.trapezoid.to_array(), n, known)
+    Some(across) -> across.solve_transposed(Vector.from_array(known)) match {
+      Some(y) -> y.to_array()
+      # The rows are independent, so only a value that is not a number leads here.
+      None    -> Kernel.filled(Real.div(Num.zero(), Num.zero()), n)
+    }
+  }
+  Vector.from_array(Kernel.put_back(q.origins, y))
+}

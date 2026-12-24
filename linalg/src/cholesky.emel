@@ -8,18 +8,21 @@
 # }
 # ```
 #
-# `L` is built as lists rather than written into an array: a write copies the whole array on the JS
-# target. Each row is held from the diagonal to the first column, the order in which both the
-# factorization and the two substitutions read it.
+# What is held is `U`, the transpose of `L`, so that the loops run along its rows. In each loop that
+# writes an array, the array is the last argument and one element is written per turn: the JS target
+# then copies it only once.
 
 import Math.Numeric.{Num, Real}
 import Matrix.{Matrix}
+import Std.Array
+import Std.Array.{Array}
 import Vector.{Vector}
+import Kernel
 import Matrix
 import Vector
 
 ## The factor `L` of a matrix.
-pub opaque type Cholesky[T](size: Int, rows: List[List[T]])
+pub opaque type Cholesky[T](upper: Matrix[T])
   derive Eq, Show
 
 ## Factors `a`. Reads only the diagonal and the elements below it. `None` if `a` is not positive
@@ -30,101 +33,99 @@ pub fn factor[T: Real](a: Matrix[T]) -> Option[Cholesky[T]] {
   if rows != columns {
     panic("Cholesky.factor was given a matrix of #{rows} by #{columns}")
   }
-  factor_rows(a.to_rows(), []).map(|rows| Cholesky(size: columns, rows:))
+  factor_rows(a.to_array(), rows).map(|u| Cholesky(Matrix.from_array(rows, rows, u)))
 }
 
-# `done` holds the rows of `L` so far, the last one first.
-fn factor_rows[T: Real](rest: List[List[T]], done: List[List[T]]) -> Option[List[List[T]]] {
-  rest match {
-    [] -> Some(done.reverse())
-    [row, ..more] -> factor_row(row, done.reverse(), []) match {
-      Some(l) -> factor_rows(more, [l, ..done])
-      None    -> None
+# Row `i` of `U` takes one pass to be copied from column `i` of `a`, then one for the multiples of
+# every four rows above it, or of a single one where fewer than four are left, and a last one to be
+# divided. `k` is -1 in the first pass, the first of the rows above in the next ones, and `i` in the
+# last one. `m0` to `m3` are the multipliers of the pass, or the divisor. Each pass goes from the
+# diagonal, `j == i`, to the end of the row.
+fn factor_rows[T: Real](a: Array[T], n: Int) -> Option[Array[T]] {
+  zero: T = Num.zero()
+  loop go(
+    i: 0,
+    k: -1,
+    j: 0,
+    m0: zero,
+    m1: zero,
+    m2: zero,
+    m3: zero,
+    u: Kernel.filled(zero, n * n),
+  ) {
+    if j < n {
+      p = i * n + j
+      if k < 0 {
+        go(i, k, j + 1, m0, m1, m2, m3, Array.set(u, p, Kernel.at(a, j * n + i)))
+      } else if k == i {
+        go(i, k, j + 1, m0, m1, m2, m3, Array.set(u, p, Kernel.at(u, p).div(m0)))
+      } else if k + 4 <= i {
+        q = k * n + j
+        next = Kernel.at(u, p).sub(m0.mul(Kernel.at(u, q))).sub(m1.mul(Kernel.at(u, q + n))).sub(
+          m2.mul(Kernel.at(u, q + 2 * n)),
+        ).sub(m3.mul(Kernel.at(u, q + 3 * n)))
+        go(i, k, j + 1, m0, m1, m2, m3, Array.set(u, p, next))
+      } else {
+        next = Kernel.at(u, p).sub(m0.mul(Kernel.at(u, k * n + j)))
+        go(i, k, j + 1, m0, m1, m2, m3, Array.set(u, p, next))
+      }
+    } else if i == n {
+      Some(u)
+    } else if k == i {
+      go(i + 1, -1, i + 1, m0, m1, m2, m3, u)
+    } else {
+      # The next pass over row `i`.
+      above = if k < 0 {
+        0
+      } else if k + 4 <= i {
+        k + 4
+      } else {
+        k + 1
+      }
+      p = above * n + i
+      if above == i {
+        d = Kernel.at(u, p)
+        if zero.less_than(d) {
+          # The square root goes to the diagonal, and divides the rest of the row.
+          root = Real.sqrt(d)
+          go(i, above, i + 1, root, m1, m2, m3, Array.set(u, p, root))
+        } else {
+          None
+        }
+      } else if above + 4 <= i {
+        m0 = Kernel.at(u, p)
+        m1 = Kernel.at(u, p + n)
+        m2 = Kernel.at(u, p + 2 * n)
+        go(i, above, i, m0, m1, m2, Kernel.at(u, p + 3 * n), u)
+      } else {
+        go(i, above, i, Kernel.at(u, p), m1, m2, m3, u)
+      }
     }
-  }
-}
-
-# Row `i` of `L` from row `i` of the matrix. `above` holds the rows of `L` from `j` to `i - 1`, and
-# `left` the elements of the row found so far, from column `j - 1` to the first.
-fn factor_row[T: Real](row: List[T], above: List[List[T]], left: List[T]) -> Option[List[T]] {
-  (row, above) match {
-    ([x, ..row1], [[pivot, ..l], ..above1]) -> {
-      factor_row(row1, above1, [subtract_products(x, left, l).div(pivot), ..left])
-    }
-    ([x, ..], _) -> {
-      d = subtract_products(x, left, left)
-      zero: T = Num.zero()
-      if zero.less_than(d) { Some([Real.sqrt(d), ..left]) } else { None }
-    }
-    _ -> None
-  }
-}
-
-# `x` minus the products of the elements of `a` and `b` at the same position.
-fn subtract_products[T: Num](x: T, a: List[T], b: List[T]) -> T {
-  (a, b) match {
-    ([p, ..a1], [q, ..b1]) -> subtract_products(x.sub(p.mul(q)), a1, b1)
-    _                      -> x
   }
 }
 
 ## `L`, with 0 above the diagonal.
-pub fn lower[T: Num](c: Cholesky[T]) -> Matrix[T] {
-  Matrix.from_rows(c.rows.map(|row| prepend_zeros(c.size - List.length(row), row).reverse()))
-}
-
-fn prepend_zeros[T: Num](count: Int, row: List[T]) -> List[T] {
-  if count <= 0 { row } else { prepend_zeros(count - 1, [Num.zero(), ..row]) }
+pub fn lower[T](c: Cholesky[T]) -> Matrix[T] {
+  c.upper.transpose()
 }
 
 ## The solution `x` of `A * x = b`. A defect if `b` does not have the size of `A`.
 pub fn solve[T: Real](c: Cholesky[T], b: Vector[T]) -> Vector[T] {
-  if b.size() != c.size {
-    panic("Cholesky.solve was given #{c.size} by #{c.size} and a vector of #{b.size()}")
+  (n, _) = c.upper.size()
+  if b.size() != n {
+    panic("Cholesky.solve was given #{n} by #{n} and a vector of #{b.size()}")
   }
-  y = forward(c.rows, b.to_list(), [])
-  Vector.from_list(backward(c.rows.reverse(), y, []))
-}
-
-# `L * y = b`. `y` is returned from the last element to the first.
-fn forward[T: Real](rows: List[List[T]], b: List[T], y: List[T]) -> List[T] {
-  (rows, b) match {
-    ([[pivot, ..l], ..rows1], [x, ..b1]) -> {
-      forward(rows1, b1, [subtract_products(x, y, l).div(pivot), ..y])
-    }
-    _ -> y
-  }
-}
-
-# `transpose(L) * x = y`. Both `rows` and `y` go from the last to the first. Once an element of `x`
-# is known, its products are taken from the rest of `y`.
-fn backward[T: Real](rows: List[List[T]], y: List[T], x: List[T]) -> List[T] {
-  (rows, y) match {
-    ([[pivot, ..l], ..rows1], [z, ..y1]) -> {
-      found = z.div(pivot)
-      backward(rows1, take_multiple(y1, l, found, []), [found, ..x])
-    }
-    _ -> x
-  }
-}
-
-# `y - k * l`.
-fn take_multiple[T: Num](y: List[T], l: List[T], k: T, acc: List[T]) -> List[T] {
-  (y, l) match {
-    ([p, ..y1], [q, ..l1]) -> take_multiple(y1, l1, k, [p.sub(q.mul(k)), ..acc])
-    _                      -> acc.reverse()
-  }
+  u = c.upper.to_array()
+  Vector.from_array(Kernel.solve_upper(u, n, Kernel.solve_transposed_upper(u, n, b.to_array())))
 }
 
 ## The determinant of `A`.
 pub fn determinant[T: Num](c: Cholesky[T]) -> T {
-  root = product_of_pivots(c.rows, Num.one())
-  root.mul(root)
-}
-
-fn product_of_pivots[T: Num](rows: List[List[T]], acc: T) -> T {
-  rows match {
-    [[pivot, ..], ..more] -> product_of_pivots(more, acc.mul(pivot))
-    _                     -> acc
+  (n, _) = c.upper.size()
+  u = c.upper.to_array()
+  one: T = Num.one()
+  root = loop go(i: 0, acc: one) {
+    if i == n { acc } else { go(i + 1, acc.mul(Kernel.at(u, i * n + i))) }
   }
+  root.mul(root)
 }

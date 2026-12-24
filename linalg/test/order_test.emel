@@ -1,0 +1,97 @@
+import Math.Numeric.{Real}
+import Matrix.{Matrix}
+import Vector.{Vector}
+import Cholesky
+import Matrix
+import Vector
+
+# The loops of the library take several rows or elements at a time. The results must be the same to the
+# last bit as those of the plain loops here, which say in what order the values are added.
+
+fn value(i: Int) -> Float {
+  x = (i * 7919 + 31337) % 2003
+  Float.from_int(x * x % 2003 - 1001) / 7.0
+}
+
+fn plain_product(a: Matrix[Float], b: Matrix[Float]) -> Matrix[Float] {
+  (rows, inner) = a.size()
+  (_, columns) = b.size()
+  Matrix.tabulate(
+    rows,
+    columns,
+    |i, j| List.range(0, inner).fold(0.0, |sum, k| sum + a.get(i, k).or(0.0) * b.get(k, j).or(0.0)),
+  )
+}
+
+@test
+fn products_add_in_the_order_of_the_inner_index() {
+  [0, 1, 2, 3, 4, 5, 7, 8, 9, 13].each(|inner| {
+    [(1, 1), (3, 2), (4, 5), (6, 17)].each(|(rows, columns)| {
+      a = Matrix.tabulate(rows, inner, |i, j| value(31 * i + j))
+      b = Matrix.tabulate(inner, columns, |i, j| value(37 * i + 3 * j + 5))
+      assert a.mul(b) == plain_product(a, b)
+    })
+  })
+}
+
+# Element `i` of the sums that go into sum `k` of 16.
+fn plain_sum(terms: List[Float], k: Int) -> Float {
+  List.range(0, terms.length() / 16).fold(0.0, |sum, i| sum + terms.get(16 * i + k).or(0.0))
+}
+
+fn plain_dot(a: List[Float], b: List[Float]) -> Float {
+  terms = a.zip(b).map(|(x, y)| x * y)
+  if terms.length() < 16 {
+    terms.fold(0.0, |sum, x| sum + x)
+  } else {
+    s = |k: Int| plain_sum(terms, k)
+    even = s(0) + s(8) + (s(4) + s(12)) + (s(2) + s(10) + (s(6) + s(14)))
+    odd = s(1) + s(9) + (s(5) + s(13)) + (s(3) + s(11) + (s(7) + s(15)))
+    terms.drop(terms.length() / 16 * 16).fold(even + odd, |sum, x| sum + x)
+  }
+}
+
+@test
+fn inner_products_add_16_sums() {
+  [0, 1, 5, 15, 16, 17, 31, 32, 33, 47, 100].each(|n| {
+    a = Vector.tabulate(n, value)
+    b = Vector.tabulate(n, |i| value(3 * i + 1))
+    expected = plain_dot(a.to_list(), b.to_list())
+    assert a.dot(b) == expected
+    # A row of a matrix does not start at the first element of the array.
+    m = Matrix.tabulate(3, n, |i, j| if i == 1 { a.get(j).or(0.0) } else { 1.0 })
+    assert m.mul_vec(b).get(1) == Some(expected)
+  })
+}
+
+# The factor from the definition: each element of row `j` is what is left after the rows before it.
+fn plain_cholesky(a: Matrix[Float]) -> Matrix[Float] {
+  (n, _) = a.size()
+  List.range(0, n).fold(Matrix.zeros(n, n), |l: Matrix[Float], k| {
+    left = |i: Int| List.range(0, k).fold(
+      a.get(i, k).or(0.0),
+      |x, m| x - l.get(k, m).or(0.0) * l.get(i, m).or(0.0),
+    )
+    pivot = Real.sqrt(left(k))
+    Matrix.tabulate(
+      n,
+      n,
+      |i, j| if j != k || i < k {
+        l.get(i, j).or(0.0)
+      } else if i == k {
+        pivot
+      } else {
+        left(i) / pivot
+      },
+    )
+  })
+}
+
+@test
+fn cholesky_takes_the_rows_in_their_order() {
+  [1, 2, 3, 4, 5, 6, 8, 9, 13, 18].each(|n| {
+    g = Matrix.tabulate(n, n, |i, j| value(41 * i + j))
+    a = plain_product(g, g.transpose()).add(Matrix.identity(n).scale(1000.0))
+    assert Cholesky.factor(a).map(Cholesky.lower) == Some(plain_cholesky(a))
+  })
+}

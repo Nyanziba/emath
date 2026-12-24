@@ -10,7 +10,9 @@
 # Two vectors of different sizes in one operation are a mistake of the caller, so they are a defect.
 
 import Math.Numeric.{Num, Real}
+import Std.Array
 import Std.Array.{Array}
+import Kernel
 
 ## A vector of any size.
 pub opaque type Vector[T](values: Array[T])
@@ -22,6 +24,15 @@ pub fn from_list[T](values: List[T]) -> Vector[T] {
 
 pub fn to_list[T](v: Vector[T]) -> List[T] {
   Array.to_list(v.values)
+}
+
+## The vector whose elements are those of `values`.
+pub fn from_array[T](values: Array[T]) -> Vector[T] {
+  Vector(values)
+}
+
+pub fn to_array[T](v: Vector[T]) -> Array[T] {
+  v.values
 }
 
 ## The vector of `size` elements whose element `i` is `f(i)`. A defect if `size` is negative.
@@ -37,7 +48,7 @@ fn down_to_zero[T](i: Int, f: fn(Int) -> T, acc: List[T]) -> List[T] {
 ## The vector of `size` zeros. A defect if `size` is negative.
 pub fn zeros[T: Num](size: Int) -> Vector[T] {
   check_size("zeros", size)
-  Vector(Array.repeat(Num.zero(), size))
+  Vector(Kernel.filled(Num.zero(), size))
 }
 
 fn check_size(name: String, size: Int) -> () {
@@ -57,24 +68,22 @@ pub fn get[T](v: Vector[T], index: Int) -> Option[T] {
 
 ## `a + b`.
 pub fn add[T: Num](a: Vector[T], b: Vector[T]) -> Vector[T] {
-  zip_with(a, b, "Vector.add", |x, y| x.add(y))
+  same_size(a, b, "Vector.add")
+  x = a.values
+  y = b.values
+  Vector(
+    Array.from_list(List.range(0, Array.size(x)).map(|i| Kernel.at(x, i).add(Kernel.at(y, i)))),
+  )
 }
 
 ## `a - b`.
 pub fn sub[T: Num](a: Vector[T], b: Vector[T]) -> Vector[T] {
-  zip_with(a, b, "Vector.sub", |x, y| x.sub(y))
-}
-
-fn zip_with[T](a: Vector[T], b: Vector[T], name: String, f: fn(T, T) -> T) -> Vector[T] {
-  same_size(a, b, name)
-  from_list(zip_from(to_list(a), to_list(b), f, []).reverse())
-}
-
-fn zip_from[T](xs: List[T], ys: List[T], f: fn(T, T) -> T, acc: List[T]) -> List[T] {
-  (xs, ys) match {
-    ([x, ..xs1], [y, ..ys1]) -> zip_from(xs1, ys1, f, [f(x, y), ..acc])
-    _                        -> acc
-  }
+  same_size(a, b, "Vector.sub")
+  x = a.values
+  y = b.values
+  Vector(
+    Array.from_list(List.range(0, Array.size(x)).map(|i| Kernel.at(x, i).sub(Kernel.at(y, i)))),
+  )
 }
 
 fn same_size[T](a: Vector[T], b: Vector[T], name: String) -> () {
@@ -87,25 +96,21 @@ fn same_size[T](a: Vector[T], b: Vector[T], name: String) -> () {
 
 ## `-v`.
 pub fn neg[T: Real](v: Vector[T]) -> Vector[T] {
-  Vector(Array.map(v.values, |x| x.neg()))
+  x = v.values
+  Vector(Array.from_list(List.range(0, Array.size(x)).map(|i| Kernel.at(x, i).neg())))
 }
 
 ## Each element times `k`.
 pub fn scale[T: Num](v: Vector[T], k: T) -> Vector[T] {
-  Vector(Array.map(v.values, |x| x.mul(k)))
+  x = v.values
+  Vector(Array.from_list(List.range(0, Array.size(x)).map(|i| Kernel.at(x, i).mul(k))))
 }
 
-## The inner product, added from the first element.
+## The inner product. The products are added in the order that `Kernel.dot` describes, which is the
+## same on every target.
 pub fn dot[T: Num](a: Vector[T], b: Vector[T]) -> T {
   same_size(a, b, "Vector.dot")
-  dot_from(a.values, b.values, 0, Num.zero())
-}
-
-fn dot_from[T: Num](a: Array[T], b: Array[T], i: Int, acc: T) -> T {
-  (Array.get(a, i), Array.get(b, i)) match {
-    (Some(x), Some(y)) -> dot_from(a, b, i + 1, acc.add(x.mul(y)))
-    _                  -> acc
-  }
+  Kernel.dot(a.values, 0, b.values, 0, Array.size(a.values))
 }
 
 ## The square of the length.
