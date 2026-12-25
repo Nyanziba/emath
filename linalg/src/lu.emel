@@ -11,8 +11,14 @@
 # }
 # ```
 #
-# The array of the matrix is overwritten column by column. In each loop that writes it, it is the
-# last argument and one element is written per turn: the JS target then copies it only once.
+# The columns are factored in groups of four. A column of the group loses the multiples of the rows of
+# the group in one pass down the column, and the columns to the right of the group lose them in one
+# pass along each row. This only changes when the work is done. An element still loses the multiples
+# of the rows above it one after another, from the first, so the result is the same to the last bit as
+# that of the plain loop.
+#
+# In each loop that writes an array, it is the last argument and one element is written per turn: the
+# JS target then copies it only once.
 
 import Math.Numeric.{Num, Real}
 import Matrix.{Matrix}
@@ -39,17 +45,152 @@ pub fn factor[T: Real](a: Matrix[T]) -> Lu[T] {
   factor_from(0, rows, a.to_array(), Array.from_list(List.range(0, rows)), False)
 }
 
-# `k` is the column whose elements below the diagonal are eliminated next.
+# `k` is the column that is factored next. Its elements have lost the multiples of the rows above its
+# group.
 fn factor_from[T: Real](k: Int, n: Int, a: Array[T], origins: Array[Int], odd: Bool) -> Lu[T] {
   if k == n {
     Lu(both: Matrix.from_array(n, n, a), origins:, odd:)
   } else {
+    a = reduce_column(a, n, k)
     p = pivot_row(a, n, k)
+    a = finish_column(a, n, k, p)
+    a = if k % 4 == 3 && k + 1 < n { reduce_right(a, n, k - 3) } else { a }
     if p == k {
-      factor_from(k + 1, n, eliminate(a, n, k), origins, odd)
+      factor_from(k + 1, n, a, origins, odd)
     } else {
-      swapped = eliminate(swap(a, k * n, p * n, n), n, k)
-      factor_from(k + 1, n, swapped, swap(origins, k, p, 1), !odd)
+      factor_from(k + 1, n, a, exchanged(origins, k, p), !odd)
+    }
+  }
+}
+
+# Takes the multiples of the rows of the group that are above row `k` from column `k`. There are at
+# most three. `u0` to `u2` are their elements in the column, once they are known.
+fn reduce_column[T: Real](a: Array[T], n: Int, k: Int) -> Array[T] {
+  count = k % 4
+  if count == 0 {
+    a
+  } else {
+    top = (k - count) * n + k
+    u0 = Kernel.at(a, top)
+    if count == 1 {
+      loop go(i: k, a:) {
+        if i == n {
+          a
+        } else {
+          p = i * n + k
+          go(i + 1, Array.set(a, p, Kernel.at(a, p).sub(Kernel.at(a, p - 1).mul(u0))))
+        }
+      }
+    } else {
+      # The elements of the rows of the group are written after the last row.
+      q = top + n
+      u1 = Kernel.at(a, q).sub(Kernel.at(a, q - count).mul(u0))
+      if count == 2 {
+        loop go(i: k, a:) {
+          if i < n {
+            p = i * n + k
+            next = Kernel.at(a, p).sub(Kernel.at(a, p - 2).mul(u0)).sub(Kernel.at(a, p - 1).mul(u1))
+            go(i + 1, Array.set(a, p, next))
+          } else {
+            Array.set(a, q, u1)
+          }
+        }
+      } else {
+        r = q + n
+        u2 = Kernel.at(a, r).sub(Kernel.at(a, r - 3).mul(u0)).sub(Kernel.at(a, r - 2).mul(u1))
+        loop go(i: k, a:) {
+          if i < n {
+            p = i * n + k
+            next = Kernel.at(a, p).sub(Kernel.at(a, p - 3).mul(u0)).sub(
+              Kernel.at(a, p - 2).mul(u1),
+            ).sub(Kernel.at(a, p - 1).mul(u2))
+            go(i + 1, Array.set(a, p, next))
+          } else if i == n {
+            go(i + 1, Array.set(a, q, u1))
+          } else {
+            Array.set(a, r, u2)
+          }
+        }
+      }
+    }
+  }
+}
+
+# Exchanges the rows `k` and `p`, and divides the elements below the pivot of column `k` by it. The
+# elements below a pivot of 0 are 0 as well, and stay as they are. As multipliers they still let what is
+# not finite in the row of the pivot spread. After an exchange the pivot is not 0, because it is larger
+# than the element it takes the place of.
+#
+# After an exchange one loop does the three parts, with `n` values of `i` for each, because a loop that
+# writes an array takes a copy of it on js.
+fn finish_column[T: Real](a: Array[T], n: Int, k: Int, p: Int) -> Array[T] {
+  pivot = Kernel.at(a, p * n + k)
+  if p == k {
+    loop go(i: if is_zero(pivot) { n } else { k + 1 }, a:) {
+      if i < n {
+        q = i * n + k
+        go(i + 1, Array.set(a, q, Kernel.at(a, q).div(pivot)))
+      } else {
+        a
+      }
+    }
+  } else {
+    held = Array.from_list(List.range(0, n).map(|j| Kernel.at(a, k * n + j)))
+    loop go(i: 0, a:) {
+      if i < n {
+        go(i + 1, Array.set(a, k * n + i, Kernel.at(a, p * n + i)))
+      } else if i < 2 * n {
+        go(i + 1, Array.set(a, p * n + i - n, Kernel.at(held, i - n)))
+      } else if i == 2 * n {
+        go(i + k + 1, a)
+      } else if i < 3 * n {
+        q = (i - 2 * n) * n + k
+        go(i + 1, Array.set(a, q, Kernel.at(a, q).div(pivot)))
+      } else {
+        a
+      }
+    }
+  }
+}
+
+# Takes the multiples of the four rows from `from` from the rows below each of them, in the columns to
+# the right of the group.
+#
+# `m0` to `m3` are the multipliers of the four rows, for a row `i` below them all. The second to the
+# fourth of the rows take a pass for each row above them: `m0` is then the multiplier of row `k`. `j`
+# is -1 when the multipliers have to be read.
+fn reduce_right[T: Real](a: Array[T], n: Int, from: Int) -> Array[T] {
+  zero: T = Num.zero()
+  below = from + 4
+  loop go(i: from + 1, k: from, j: -1, m0: zero, m1: zero, m2: zero, m3: zero, a:) {
+    if j >= 0 && j < n {
+      p = i * n + j
+      q = k * n + j
+      if i >= below {
+        next = Kernel.at(a, p).sub(m0.mul(Kernel.at(a, q))).sub(m1.mul(Kernel.at(a, q + n))).sub(
+          m2.mul(Kernel.at(a, q + 2 * n)),
+        ).sub(m3.mul(Kernel.at(a, q + 3 * n)))
+        go(i, k, j + 1, m0, m1, m2, m3, Array.set(a, p, next))
+      } else {
+        next = Kernel.at(a, p).sub(m0.mul(Kernel.at(a, q)))
+        go(i, k, j + 1, m0, m1, m2, m3, Array.set(a, p, next))
+      }
+    } else if j >= n {
+      if i < below && k + 1 < i {
+        go(i, k + 1, -1, m0, m1, m2, m3, a)
+      } else {
+        go(i + 1, from, -1, m0, m1, m2, m3, a)
+      }
+    } else if i == n {
+      a
+    } else {
+      p = i * n + k
+      m0 = Kernel.at(a, p)
+      if i >= below {
+        go(i, k, below, m0, Kernel.at(a, p + 1), Kernel.at(a, p + 2), Kernel.at(a, p + 3), a)
+      } else {
+        go(i, k, below, m0, m1, m2, m3, a)
+      }
     }
   }
 }
@@ -57,56 +198,31 @@ fn factor_from[T: Real](k: Int, n: Int, a: Array[T], origins: Array[Int], odd: B
 # The row, from `k` down, whose element in column `k` is the largest. The first of equal ones. A value
 # that is not a number comes before all others, so that it reaches every result.
 fn pivot_row[T: Real](a: Array[T], n: Int, k: Int) -> Int {
-  loop go(i: k + 1, best: k, most: Scaling.absolute(Kernel.at(a, k * n + k))) {
+  first = Scaling.absolute(Kernel.at(a, k * n + k))
+  # `least` is the opposite of `most`. Nearly every element is between them.
+  loop go(i: k + 1, best: k, least: first.neg(), most: first) {
     if i == n {
       best
     } else {
-      size = Scaling.absolute(Kernel.at(a, i * n + k))
-      if most.less_than(size) || Scaling.is_nan(size) && !Scaling.is_nan(most) {
-        go(i + 1, i, size)
+      x = Kernel.at(a, i * n + k)
+      if least.less_than(x) && x.less_than(most) {
+        go(i + 1, best, least, most)
       } else {
-        go(i + 1, best, most)
+        size = Scaling.absolute(x)
+        if most.less_than(size) || Scaling.is_nan(size) && !Scaling.is_nan(most) {
+          go(i + 1, i, size.neg(), size)
+        } else {
+          go(i + 1, best, least, most)
+        }
       }
     }
   }
 }
 
-# Exchanges the `count` elements from `p` and those from `q`. One loop does both halves: a loop that
-# writes an array takes a copy of it on js.
-fn swap[A](values: Array[A], p: Int, q: Int, count: Int) -> Array[A] {
-  held = Array.from_list(List.range(0, count).map(|i| Kernel.at(values, p + i)))
-  loop go(i: 0, values:) {
-    if i < count {
-      go(i + 1, Array.set(values, p + i, Kernel.at(values, q + i)))
-    } else if i < 2 * count {
-      go(i + 1, Array.set(values, q + i - count, Kernel.at(held, i - count)))
-    } else {
-      values
-    }
-  }
-}
-
-# Takes multiples of row `k` from the rows below it, and keeps each multiplier in the place of the
-# element that becomes 0. A pivot of 0 means that the elements below it are 0 as well.
-fn eliminate[T: Real](a: Array[T], n: Int, k: Int) -> Array[T] {
-  pivot = Kernel.at(a, k * n + k)
-  if is_zero(pivot) {
-    a
-  } else {
-    loop go(i: k + 1, j: k, multiplier: Num.zero(), a:) {
-      if i == n {
-        a
-      } else if j == n {
-        go(i + 1, k, multiplier, a)
-      } else if j == k {
-        found = Kernel.at(a, i * n + k).div(pivot)
-        go(i, j + 1, found, Array.set(a, i * n + k, found))
-      } else {
-        next = Kernel.at(a, i * n + j).sub(multiplier.mul(Kernel.at(a, k * n + j)))
-        go(i, j + 1, multiplier, Array.set(a, i * n + j, next))
-      }
-    }
-  }
+fn exchanged(values: Array[Int], p: Int, q: Int) -> Array[Int] {
+  x = Kernel.at(values, p)
+  y = Kernel.at(values, q)
+  Array.set(Array.set(values, p, y), q, x)
 }
 
 # Not the opposite of `Scaling.is_nonzero`, which is also `False` for a value that is not a number:
