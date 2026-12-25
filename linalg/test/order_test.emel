@@ -2,6 +2,7 @@ import Math.Numeric.{Real}
 import Matrix.{Matrix}
 import Vector.{Vector}
 import Cholesky
+import Lu
 import Matrix
 import Vector
 
@@ -93,5 +94,66 @@ fn cholesky_takes_the_rows_in_their_order() {
     g = Matrix.tabulate(n, n, |i, j| value(41 * i + j))
     a = plain_product(g, g.transpose()).add(Matrix.identity(n).scale(1000.0))
     assert Cholesky.factor(a).map(Cholesky.lower) == Some(plain_cholesky(a))
+  })
+}
+
+# The factors from the definition, for one column after another: the row with the largest element comes
+# up, and each row below it loses a multiple of it. `L` without its diagonal is below the diagonal.
+fn plain_lu(k: Int, m: Matrix[Float], order: List[Int]) -> (Matrix[Float], List[Int]) {
+  (n, _) = m.size()
+  if k == n {
+    (m, order)
+  } else {
+    at = |i: Int, j: Int| m.get(i, j).or(0.0)
+    best = List.range(k + 1, n).fold(
+      k,
+      |best, i| if Float.abs(at(best, k)) < Float.abs(at(i, k)) { i } else { best },
+    )
+    from = |i: Int| if i == k { best } else if i == best { k } else { i }
+    pivot = at(best, k)
+    multiplier = |i: Int| if pivot == 0.0 { at(from(i), k) } else { at(from(i), k) / pivot }
+    next = Matrix.tabulate(
+      n,
+      n,
+      |i, j| if i <= k || j < k {
+        at(from(i), j)
+      } else if j == k {
+        multiplier(i)
+      } else {
+        at(from(i), j) - multiplier(i) * at(best, j)
+      },
+    )
+    plain_lu(k + 1, next, List.range(0, n).map(|i| order.get(from(i)).or(-1)))
+  }
+}
+
+# `==` takes 0 and -0 as equal. The inverse tells them apart.
+fn with_signs(m: Matrix[Float]) -> List[List[(Float, Float)]] {
+  m.map(|x| (x, 1.0 / x)).to_rows()
+}
+
+fn assert_plain_lu(a: Matrix[Float]) {
+  (n, _) = a.size()
+  (both, order) = plain_lu(0, a, List.range(0, n))
+  at = |i: Int, j: Int| both.get(i, j).or(0.0)
+  one = |i: Int, j: Int| if i == j { 1.0 } else { 0.0 }
+  upper = Matrix.tabulate(n, n, |i, j| if j < i { 0.0 } else { at(i, j) })
+  lower = Matrix.tabulate(n, n, |i, j| if j < i { at(i, j) } else { one(i, j) })
+  lu = Lu.factor(a)
+  assert lu.order() == order
+  assert with_signs(lu.upper()) == with_signs(upper)
+  assert with_signs(lu.lower()) == with_signs(lower)
+}
+
+@test
+fn lu_takes_the_rows_in_their_order() {
+  List.range(1, 19).each(|n| {
+    assert_plain_lu(Matrix.tabulate(n, n, |i, j| value(41 * i + j)))
+    # Equal pivots, of which the first is taken.
+    assert_plain_lu(
+      Matrix.tabulate(n, n, |i, j| Float.from_int((i * 7 + j * j * 5 + i * j) % 5 - 2)),
+    )
+    # A pivot of 0 in each place of a group of four columns.
+    assert_plain_lu(Matrix.tabulate(n, n, |i, j| if j % 5 == 1 { 0.0 } else { value(41 * i + j) }))
   })
 }
