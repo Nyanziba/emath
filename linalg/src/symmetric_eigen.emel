@@ -54,106 +54,122 @@ pub fn factor[T: Real](a: Matrix[T]) -> Option[SymmetricEigen[T]] {
 
 fn factor_finite[T: Real](values: Array[T], n: Int) -> Option[SymmetricEigen[T]] {
   scale = Scaling.divisor_of(values)
-  rows = List.range(0, n).map(
-    |i| Array.from_list(List.range(0, n).map(|j| Kernel.at(values, i * n + j).div(scale))),
+  scaled = Array.from_list(List.range(0, n * n).map(|p| Kernel.at(values, p).div(scale)))
+  t = tridiagonal_of(scaled, n)
+  start = Partial(
+    diagonal: t.diagonal,
+    beside: t.beside,
+    axes: axes_of(t.reflections, n),
+    places: Array.from_list(List.range(0, n + 1)),
   )
-  t = tridiagonal_of(rows)
-  diagonalize(t.diagonal, t.beside, axes_of(t.reflections, n)).map(|pairs| {
-    ordered = pairs.sort_by(|p: Pair[T], q: Pair[T]| Scaling.compare(p.value, q.value))
+  diagonalize(start, n).map(|s| {
+    found = s.diagonal
+    order = Array.from_list(
+      List.range(0, n).sort_by(
+        |i: Int, j: Int| Scaling.compare(Kernel.at(found, i), Kernel.at(found, j)),
+      ),
+    )
+    places = s.places
+    axes = s.axes
     SymmetricEigen(
-      found: Vector.from_list(ordered.map(|p| p.value.mul(scale))),
-      axes: Matrix.from_array(n, n, Array.concat(ordered.map(|p| p.axis))).transpose(),
+      found: Vector.from_array(
+        Array.from_list(List.range(0, n).map(|k| Kernel.at(found, Kernel.at(order, k)).mul(scale))),
+      ),
+      axes: Matrix.from_array(
+        n,
+        n,
+        Kernel.tabulate(n * n, |p| {
+          Kernel.at(axes, Kernel.at(places, Kernel.at(order, p % n)) * n + p / n)
+        }),
+      ),
     )
   })
 }
 
-# `rows` is what is left of the matrix: symmetric, with all its elements.
-fn tridiagonal_of[T: Real](rows: List[Array[T]]) -> Tridiagonal[T] {
-  loop go(rows:, diagonal: [], beside: [Num.zero()], reflections: []) {
-    rows match {
-      [] -> Tridiagonal(
-        diagonal: Array.from_list(diagonal),
-        beside: Array.from_list(beside),
+# `b` is the matrix, row after row: symmetric, with all its elements. Step `k` takes row `k` away, and
+# changes the rows and columns after it.
+fn tridiagonal_of[T: Real](b: Array[T], n: Int) -> Tridiagonal[T] {
+  loop go(k: 0, diagonal: [], beside: [Num.zero()], reflections: [], b:) {
+    if k >= n - 2 {
+      last = List.range(k, n).fold(diagonal, |after, i| [Kernel.at(b, i * n + i), ..after])
+      Tridiagonal(
+        diagonal: Array.from_list(last),
+        beside: Array.from_list(
+          if k == n - 2 { [Kernel.at(b, k * n + k + 1), ..beside] } else { beside },
+        ),
         reflections: reflections.reverse(),
       )
-      [row] -> go([], [Kernel.at(row, 0), ..diagonal], beside, reflections)
-      [row, last] -> go(
-        [Array.slice(last, 1, 2)],
-        [Kernel.at(row, 0), ..diagonal],
-        [Kernel.at(row, 1), ..beside],
-        reflections,
+    } else {
+      p = k * n + k
+      (h, pivot) = Householder.reflection_of(Array.slice(b, p + 1, (k + 1) * n))
+      go(
+        k + 1,
+        [Kernel.at(b, p), ..diagonal],
+        [pivot, ..beside],
+        [h, ..reflections],
+        reflect_both(h, b, n),
       )
-      [row, ..more] -> {
-        (h, pivot) = Householder.reflection_of(Array.slice(row, 1, Array.size(row)))
-        go(
-          reflect_both(h, more),
-          [Kernel.at(row, 0), ..diagonal],
-          [pivot, ..beside],
-          [h, ..reflections],
-        )
-      }
     }
   }
 }
 
-# `H * B * H` for the reflection `H`, where `rows` are the rows of `B` with one more element in front.
+# `H * B * H` for the reflection `H`, where `B` is the last rows and columns of `b`, as many as `H` has.
 # This is `B - v * transpose(w) - w * transpose(v)`.
-fn reflect_both[T: Real](h: Reflection[T], rows: List[Array[T]]) -> List[Array[T]] {
+fn reflect_both[T: Real](h: Reflection[T], b: Array[T], n: Int) -> Array[T] {
   v = h.v
   m = Array.size(v)
-  p = Array.from_list(rows.map(|row| h.factor.mul(Kernel.dot(row, 1, v, 0, m))))
+  first = (n - m) * (n + 1)
+  p = Array.from_list(List.range(0, m).map(|i| h.factor.mul(Kernel.dot(b, first + i * n, v, 0, m))))
   k = h.factor.mul(Real.from_float(0.5)).mul(Kernel.dot(v, 0, p, 0, m))
   w = Kernel.combine(Num.one(), p, k.neg(), v)
-  List.range(0, m).zip(rows).map(|(i, row)| {
-    vi = Kernel.at(v, i)
-    wi = Kernel.at(w, i)
-    # The two products are added first, so that the result is symmetric to the last bit.
-    Array.from_list(
-      List.range(0, m).map(
-        |j| Kernel.at(row, j + 1).sub(vi.mul(Kernel.at(w, j)).add(wi.mul(Kernel.at(v, j)))),
-      ),
-    )
-  })
-}
-
-# The columns of `Q`, from the last to the first.
-fn axes_of[T: Real](reflections: List[Reflection[T]], n: Int) -> Array[Array[T]] {
   zero: T = Num.zero()
-  one: T = Num.one()
-  if n == 0 {
-    Array.empty()
-  } else {
-    first = Array.from_list(List.range(0, n).map(|i| if i == 0 { one } else { zero }))
-    m = n - 1
-    columns = Householder.columns_of(reflections, m, m)
-    others = List.range(0, m).map(
-      |j| Array.from_list(
-        List.range(0, n).map(|i| if i == 0 { zero } else { Kernel.at(columns, j * m + i - 1) }),
-      ),
-    )
-    Array.from_list([first, ..others].reverse())
+  # `j` is -1 when the elements of `v` and `w` for row `i` have to be read.
+  loop go(i: 0, j: -1, vi: zero, wi: zero, b:) {
+    if j >= 0 && j < m {
+      q = first + i * n + j
+      # The two products are added first, so that the result is symmetric to the last bit.
+      both = vi.mul(Kernel.at(w, j)).add(wi.mul(Kernel.at(v, j)))
+      go(i, j + 1, vi, wi, Array.set(b, q, Kernel.at(b, q).sub(both)))
+    } else if j >= m {
+      go(i + 1, -1, vi, wi, b)
+    } else if i == m {
+      b
+    } else {
+      go(i, 0, Kernel.at(v, i), Kernel.at(w, i), b)
+    }
   }
 }
 
-# An eigenvalue and its eigenvector.
-type Pair[T](value: T, axis: Array[T])
+# The columns of `Q`, from the last to the first, one after another, and room for one more.
+fn axes_of[T: Real](reflections: List[Reflection[T]], n: Int) -> Array[T] {
+  zero: T = Num.zero()
+  one: T = Num.one()
+  m = Int.max(n - 1, 0)
+  columns = Householder.columns_of(reflections, m, m)
+  Kernel.tabulate((n + 1) * n, |p| {
+    # Column `j` of `Q`, where -1 is the room.
+    j = n - 1 - p / n
+    i = p % n
+    if j > 0 && i > 0 {
+      Kernel.at(columns, (j - 1) * m + i - 1)
+    } else if i == j {
+      one
+    } else {
+      zero
+    }
+  })
+}
 
 # The matrix during the QL steps: `diagonal` and `beside` as in `Tridiagonal`, and the vectors so far.
-type Partial[T](diagonal: Array[T], beside: Array[T], axes: Array[Array[T]])
+# Vector `i` is row `places[i]` of `axes`, and row `places[n]` is free.
+type Partial[T](diagonal: Array[T], beside: Array[T], axes: Array[T], places: Array[Int])
 
-# The elements of `diagonal` before `l` are eigenvalues. `turns` counts the steps. A few times `n` are
-# enough, though one eigenvalue alone may take more than a hundred.
-fn diagonalize[T: Real](
-  diagonal: Array[T],
-  beside: Array[T],
-  axes: Array[Array[T]],
-) -> Option[List[Pair[T]]] {
-  n = Array.size(diagonal)
-  loop go(l: 0, turns: 0, s: Partial(diagonal:, beside:, axes:)) {
+# Takes QL steps until `diagonal` holds the eigenvalues. The elements before `l` do so already. `turns`
+# counts the steps. A few times `n` are enough, though one eigenvalue alone may take more than a hundred.
+fn diagonalize[T: Real](start: Partial[T], n: Int) -> Option[Partial[T]] {
+  loop go(l: 0, turns: 0, s: start) {
     if l == n {
-      Some(
-        List.range(0, n).map(|i| Pair(value: Kernel.at(s.diagonal, i), axis: Kernel.at(s.axes, i))),
-      )
+      Some(s)
     } else {
       m = end_of_block(s.diagonal, s.beside, l)
       if m == l {
@@ -161,7 +177,7 @@ fn diagonalize[T: Real](
       } else if turns == 30 * n {
         None
       } else {
-        go(l, turns + 1, step(s, l, m))
+        go(l, turns + 1, step(s, n, l, m))
       }
     }
   }
@@ -191,66 +207,97 @@ fn end_of_block[T: Real](diagonal: Array[T], beside: Array[T], l: Int) -> Int {
 }
 
 # One implicit QL step on the block from `l` to `m`, with the eigenvalue of its first two rows that is
-# nearer to the first element as the shift. Each rotation changes the vectors `i` and `i + 1`.
-fn step[T: Real](start: Partial[T], l: Int, m: Int) -> Partial[T] {
+# nearer to the first element as the shift.
+#
+# Rotation `i` changes the vectors `i` and `i + 1`. It takes the row of vector `i` and the row `held`, which
+# has what the rotation before it left of vector `i + 1`. It writes the new vector `i + 1` to the row
+# `free`, and then what is left of vector `i` to `held`. That makes the row of vector `i` free.
+fn step[T: Real](start: Partial[T], n: Int, l: Int, m: Int) -> Partial[T] {
   one: T = Num.one()
   zero: T = Num.zero()
   two = one.add(one)
   d = start.diagonal
   e = start.beside
+  places = start.places
+  held = Kernel.at(places, m) * n
   first = Kernel.at(d, l)
   side = Kernel.at(e, l)
   half = Kernel.at(d, l + 1).sub(first).div(two.mul(side))
   root = Scaling.length_of(half, one)
   lower = half.add(if half.less_than(zero) { root.neg() } else { root })
+  # `j` runs through the rows of rotation `i`: from 0 for `free`, and from `n` for `held`. It is `2 * n`
+  # when the next rotation has to be found. `g` and `p` are for that one.
   loop go(
-    i: m - 1,
+    i: m,
+    j: 2 * n,
     sin: one,
     cos: one,
     p: zero,
     g: Kernel.at(d, m).sub(first).add(side.div(lower)),
+    from: 0,
+    free: Kernel.at(places, n) * n,
     d:,
     e:,
     axes: start.axes,
   ) {
-    if i < l {
-      Partial(
-        diagonal: Array.set(d, l, Kernel.at(d, l).sub(p)),
-        beside: Array.set(Array.set(e, l, g), m, zero),
-        axes:,
-      )
+    if j < n {
+      x = Kernel.at(axes, from + j)
+      y = Kernel.at(axes, held + j)
+      next = x.mul(sin).add(y.mul(cos))
+      go(i, j + 1, sin, cos, p, g, from, free, d, e, Array.set(axes, free + j, next))
+    } else if j < 2 * n {
+      x = Kernel.at(axes, from + j - n)
+      y = Kernel.at(axes, held + j - n)
+      next = x.mul(cos).add(y.mul(sin.neg()))
+      go(i, j + 1, sin, cos, p, g, from, free, d, e, Array.set(axes, held + j - n, next))
     } else {
-      f = sin.mul(Kernel.at(e, i))
-      b = cos.mul(Kernel.at(e, i))
-      r = Scaling.length_of(f, g)
-      if Scaling.is_nonzero(r) {
-        sin = f.div(r)
-        cos = g.div(r)
-        next = Kernel.at(d, i + 1).sub(p)
-        t = Kernel.at(d, i).sub(next).mul(sin).add(two.mul(cos).mul(b))
-        p = sin.mul(t)
-        x = Kernel.at(axes, i)
-        y = Kernel.at(axes, i + 1)
-        turned = Array.set(axes, i + 1, Kernel.combine(sin, x, cos, y))
-        go(
-          i - 1,
-          sin,
-          cos,
-          p,
-          cos.mul(t).sub(b),
-          Array.set(d, i + 1, next.add(p)),
-          Array.set(e, i + 1, r),
-          Array.set(turned, i, Kernel.combine(cos, x, sin.neg(), y)),
-        )
+      free = if i == m { free } else { from }
+      if i == l {
+        diagonal = Array.set(d, l, Kernel.at(d, l).sub(p))
+        beside = Array.set(Array.set(e, l, g), m, zero)
+        Partial(diagonal:, beside:, axes:, places: moved(places, n, m, i, free / n))
       } else {
-        # The block falls apart here.
-        Partial(
-          diagonal: Array.set(d, i + 1, Kernel.at(d, i + 1).sub(p)),
-          beside: Array.set(Array.set(e, m, zero), i + 1, r),
-          axes:,
-        )
+        f = sin.mul(Kernel.at(e, i - 1))
+        b = cos.mul(Kernel.at(e, i - 1))
+        r = Scaling.length_of(f, g)
+        if Scaling.is_nonzero(r) {
+          sin = f.div(r)
+          cos = g.div(r)
+          next = Kernel.at(d, i).sub(p)
+          t = Kernel.at(d, i - 1).sub(next).mul(sin).add(two.mul(cos).mul(b))
+          p = sin.mul(t)
+          go(
+            i - 1,
+            0,
+            sin,
+            cos,
+            p,
+            cos.mul(t).sub(b),
+            Kernel.at(places, i - 1) * n,
+            free,
+            Array.set(d, i, next.add(p)),
+            Array.set(e, i, r),
+            axes,
+          )
+        } else {
+          # The block falls apart here. This takes products so small that they became 0.
+          diagonal = Array.set(d, i, Kernel.at(d, i).sub(p))
+          beside = Array.set(Array.set(e, m, zero), i, r)
+          Partial(diagonal:, beside:, axes:, places: moved(places, n, m, i, free / n))
+        }
       }
     }
+  }
+}
+
+# `places` after the rotations of the vectors from `last` to `m`.
+fn moved(places: Array[Int], n: Int, m: Int, last: Int, free: Int) -> Array[Int] {
+  held = Kernel.at(places, m)
+  room = Kernel.at(places, n)
+  if last == m {
+    places
+  } else {
+    Array.set(Array.set(Array.set(places, m, room), last, held), n, free)
   }
 }
 

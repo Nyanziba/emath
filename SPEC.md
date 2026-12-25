@@ -274,6 +274,8 @@ trait を通すことの速さは、3×3 の行列の積で確かめました（
 | `PivotedQr`、emela 0.29.2 | 85 ms | 80 ms | 1.2 ms |
 | `PivotedQr`、公開前の emela | 4.1 ms | 2.1 ms | 1.2 ms |
 
+`SymmetricEigen` は、行列と固有ベクトルを 1 つの配列に並べ、その場で書き換える形に変えました。答えは変わりません。公開前の emela では、同じ機械の n=200 で 15 ms が 11 ms になりました（Eigen は 6.2 ms）。emela 0.29.2 では、速さはほとんど変わりません。
+
 `Svd` がとくに遅いのは、片側 Jacobi 法を使うためでもあります。Eigen の値は、分割統治法の `BDCSVD` です。Eigen の `JacobiSVD` は 79 ms かかります。
 
 ### `sparse` の速さ
