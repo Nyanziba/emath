@@ -1,9 +1,14 @@
 import Math.Numeric.{Real}
+import Std.Array
+import Std.Array.{Array}
 import Matrix.{Matrix}
 import Vector.{Vector}
 import Cholesky
+import Householder
+import Kernel
 import Lu
 import Matrix
+import Qr
 import Vector
 
 # The loops of the library take several rows or elements at a time. The results must be the same to the
@@ -155,5 +160,95 @@ fn lu_takes_the_rows_in_their_order() {
     )
     # A pivot of 0 in each place of a group of four columns.
     assert_plain_lu(Matrix.tabulate(n, n, |i, j| if j % 5 == 1 { 0.0 } else { value(41 * i + j) }))
+  })
+}
+
+# `x` after some reflections, each given by its `v` and its factor. All inner products with `x` are taken
+# before it changes.
+fn together(hs: List[(Array[Float], Float)], x: Array[Float]) -> Array[Float] {
+  n = Array.size(x)
+  multiples = hs.fold([], |known: List[Float], (v, factor)| {
+    product = hs.zip(known).fold(
+      Kernel.dot(v, 0, x, 0, n),
+      |sum, ((w, _), t)| sum - Kernel.dot(v, 0, w, 0, n) * t,
+    )
+    known.append([factor * product])
+  })
+  Array.from_list(
+    List.range(0, n).map(
+      |i| hs.zip(multiples).fold(Kernel.at(x, i), |sum, ((v, _), t)| sum - t * Kernel.at(v, i)),
+    ),
+  )
+}
+
+fn below(hs: List[(Array[Float], Float)], k: Int, x: Array[Float]) -> Array[Float] {
+  Array.concat([Array.slice(x, 0, k), together(hs, Array.slice(x, k, Array.size(x)))])
+}
+
+# Four reflections, the first of which leaves `k` elements alone, with zeros in front of the later ones.
+fn as_group(hs: List[Householder.Reflection[Float]]) -> List[(Array[Float], Float)] {
+  List.range(0, hs.length()).zip(hs).map(
+    |(c, h)| (Array.concat([Kernel.filled(0.0, c), h.v]), h.factor),
+  )
+}
+
+# `R` and `Q`. Columns are reduced in blocks of `width`, and the reflections of a block change the columns
+# after it, and those of `Q`, together.
+fn plain_qr(a: Matrix[Float], width: Int) -> (Matrix[Float], Matrix[Float]) {
+  (rows, n) = a.size()
+  start = List.range(0, n).map(|j| a.column(j).or(Vector.zeros(0)).to_array())
+  (hs, pivots, columns) = loop go(k: 0, hs: [], pivots: [], columns: Array.from_list(start)) {
+    if k == n {
+      (hs, Array.from_list(pivots), columns)
+    } else {
+      (h, pivot) = Householder.reflection_of(Array.slice(Kernel.at(columns, k), k, rows))
+      hs = hs.append([h])
+      first = k / width * width
+      next = Int.min(first + width, n)
+      changed = Array.from_list(
+        List.range(0, n).map(|j| {
+          x = Kernel.at(columns, j)
+          if j > k && j < next {
+            below([(h.v, h.factor)], k, x)
+          } else if j >= next && k + 1 == next {
+            below(as_group(hs.drop(first)), first, x)
+          } else {
+            x
+          }
+        }),
+      )
+      go(k + 1, hs, pivots.append([pivot]), changed)
+    }
+  }
+  r = Matrix.tabulate(
+    n,
+    n,
+    |i, j| if i < j {
+      Kernel.at(Kernel.at(columns, j), i)
+    } else if i == j {
+      Kernel.at(pivots, i)
+    } else {
+      0.0
+    },
+  )
+  step = if width < n { 4 } else { 1 }
+  starts = List.range(0, (n + step - 1) / step).map(|b| b * step).reverse()
+  q = Array.from_list(
+    List.range(0, n).map(|j| {
+      unit = Array.from_list(List.range(0, rows).map(|i| if i == j { 1.0 } else { 0.0 }))
+      starts.fold(unit, |x, k| below(as_group(hs.drop(k).take(step)).reverse(), k, x))
+    }),
+  )
+  (r, Matrix.tabulate(rows, n, |i, j| Kernel.at(Kernel.at(q, j), i)))
+}
+
+@test
+fn qr_applies_four_reflections_at_once_from_25_columns() {
+  [(1, 1), (7, 5), (24, 24), (40, 24), (25, 25), (31, 28), (40, 29)].each(|(rows, n)| {
+    a = Matrix.tabulate(rows, n, |i, j| value(i * 41 + j * 7 + i * j))
+    q = Qr.factor(a)
+    (upper, orthogonal) = plain_qr(a, if n <= 24 { n } else { 4 })
+    assert q.upper() == upper
+    assert q.orthogonal() == orthogonal
   })
 }

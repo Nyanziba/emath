@@ -31,15 +31,8 @@ pub fn factor[T: Real](a: Matrix[T]) -> Qr[T] {
   if rows < columns {
     panic("Qr.factor was given a matrix of #{rows} by #{columns}")
   }
-  values = a.to_array()
-  (reflections, triangle) = Householder.reduce(
-    List.range(0, columns).map(|j| Householder.column_of(values, rows, columns, j)),
-  )
-  Qr(
-    size: rows,
-    reflections:,
-    triangle: Matrix.from_array(columns, columns, Householder.triangle(triangle)),
-  )
+  (reflections, triangle) = Householder.reduce(a.transpose().to_array(), rows, columns)
+  Qr(size: rows, reflections:, triangle: Matrix.from_array(columns, columns, triangle))
 }
 
 ## `R`, the square upper triangular matrix.
@@ -60,12 +53,12 @@ pub fn orthogonal[T: Real](q: Qr[T]) -> Matrix[T] {
 ## large elements, as it does for columns that are only nearly dependent. A defect if `b` does not
 ## have as many elements as `A` has rows.
 pub fn solve[T: Real](q: Qr[T], b: Vector[T]) -> Option[Vector[T]] {
+  (n, _) = q.triangle.size()
   if b.size() != q.size {
-    (n, _) = q.triangle.size()
     panic("Qr.solve was given #{q.size} by #{n} and a vector of #{b.size()}")
   }
-  (c, _) = Householder.reflect_all(q.reflections, b.to_array())
-  q.triangle.solve_upper(Vector.from_array(c))
+  c = Householder.reflect_all(q.reflections, b.to_array())
+  q.triangle.solve_upper(Vector.from_array(Array.slice(c, 0, n)))
 }
 
 ## The shortest `x` for which `transpose(A) * x = c`. `None` as for `solve`. A defect if `c` does not
@@ -75,8 +68,10 @@ pub fn solve_transposed[T: Real](q: Qr[T], c: Vector[T]) -> Option[Vector[T]] {
   if c.size() != n {
     panic("Qr.solve_transposed was given #{q.size} by #{n} and a vector of #{c.size()}")
   }
+  zero: T = Num.zero()
   q.triangle.solve_transposed_upper(c).map(|y| {
-    rest = Kernel.filled(Num.zero(), q.size - n)
-    Vector.from_array(Householder.restore(q.reflections, y.to_array(), rest))
+    known = y.to_array()
+    extended = Kernel.tabulate(q.size, |i| if i < n { Kernel.at(known, i) } else { zero })
+    Vector.from_array(Householder.restore(q.reflections, extended))
   })
 }

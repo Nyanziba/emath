@@ -124,9 +124,11 @@ fn axes_of[T: Real](reflections: List[Reflection[T]], n: Int) -> Array[Array[T]]
     Array.empty()
   } else {
     first = Array.from_list(List.range(0, n).map(|i| if i == 0 { one } else { zero }))
-    others = Householder.columns_of(reflections, n - 1, n - 1).map(
-      |x| Array.from_list(
-        List.range(0, n).map(|i| if i == 0 { zero } else { Kernel.at(x, i - 1) }),
+    m = n - 1
+    columns = Householder.columns_of(reflections, m, m)
+    others = List.range(0, m).map(
+      |j| Array.from_list(
+        List.range(0, n).map(|i| if i == 0 { zero } else { Kernel.at(columns, j * m + i - 1) }),
       ),
     )
     Array.from_list([first, ..others].reverse())
