@@ -41,86 +41,135 @@ pub opaque type PivotedQr[T](
 )
   derive Eq, Show
 
-# A column of `A`. `above` holds its elements of `R` so far, the last one first, and `below` the part
-# that the next reflections change. `square` is the square of the length of `below`, and `measured`
-# is what it was when it was last computed from the elements.
-type Column[T](origin: Int, above: List[T], below: Array[T], square: T, measured: T)
+# The columns of `A` that are not yet in their places in `A * P`. Element `c` of each array is for column
+# `origins[c]` of `A`. `squares` holds the squares of the lengths of the parts that the next reflections
+# change, and `measured` what they were when they were last computed from the elements.
+type Left[T](origins: Array[Int], squares: Array[T], measured: Array[T])
 
 ## Factors `a`.
 pub fn factor[T: Real](a: Matrix[T]) -> PivotedQr[T] {
   (rows, columns) = a.size()
-  values = a.to_array()
+  # The columns one after another, in the order of `A` all the time.
+  values = a.transpose().to_array()
   scale = Scaling.divisor_of(values)
   scaled = Array.from_list(
     List.range(0, Array.size(values)).map(|i| Kernel.at(values, i).div(scale)),
   )
-  start = List.range(0, columns).map(|j| {
-    x = Householder.column_of(scaled, rows, columns, j)
-    square = Kernel.dot(x, 0, x, 0, rows)
-    Column(origin: j, above: [], below: x, square:, measured: square)
-  })
+  squares = Array.from_list(
+    List.range(0, columns).map(|j| Kernel.dot(scaled, j * rows, scaled, j * rows, rows)),
+  )
+  start = Left(origins: Array.from_list(List.range(0, columns)), squares:, measured: squares)
   steps = Int.min(rows, columns)
   slack = Real.sqrt(Scaling.epsilon())
-  loop go(k: 0, left: start, done: [], reflections: []) {
+  loop go(k: 0, left: start, done: [], pivots: [], reflections: [], held: scaled) {
     if k == steps {
-      finish(rows, steps, reflections.reverse(), done.reverse().append(left), scale)
+      origins = Array.concat([Array.from_list(done.reverse()), left.origins])
+      r = trapezoid_of(held, rows, origins, Array.from_list(pivots.reverse()), scale)
+      finish(rows, reflections.reverse(), Matrix.from_array(steps, columns, r), origins)
     } else {
-      best = longest(left)
-      (h, pivot) = Householder.reflection_of(best.below)
-      others = left.filter(|c: Column[T]| c.origin != best.origin).map(|c| reflect(h, c, slack))
-      go(k + 1, others, [Column(above: [pivot, ..best.above], ..best), ..done], [h, ..reflections])
+      best = longest(left.squares)
+      origin = Kernel.at(left.origins, best)
+      x = Array.slice(held, origin * rows + k, (origin + 1) * rows)
+      (h, pivot) = Householder.reflection_of(x)
+      others = without(left, best)
+      held = Householder.reflect(h, k, held, rows, others.origins)
+      next = shortened(others, held, rows, k, slack)
+      go(k + 1, next, [origin, ..done], [pivot, ..pivots], [h, ..reflections], held)
     }
   }
 }
 
-# A column with a value that is not a number comes first, so that the value reaches every result.
-fn longest[T: Real](left: List[Column[T]]) -> Column[T] {
-  left match {
-    [] -> panic("there is no column left")
-    [first, ..more] -> more.fold(
-      first,
-      |best, c| if best.square.less_than(c.square)
-        || Scaling.is_nan(c.square) && !Scaling.is_nan(best.square) {
-        c
+# The place of the largest of `squares`, and the first of equal ones. A value that is not a number comes
+# before all others, so that it reaches every result.
+fn longest[T: Real](squares: Array[T]) -> Int {
+  loop go(c: 1, best: 0, most: Kernel.at(squares, 0)) {
+    if c == Array.size(squares) {
+      best
+    } else {
+      square = Kernel.at(squares, c)
+      if most.less_than(square) || Scaling.is_nan(square) && !Scaling.is_nan(most) {
+        go(c + 1, c, square)
       } else {
-        best
-      },
-    )
+        go(c + 1, best, most)
+      }
+    }
   }
 }
 
-# The square of the length falls by the square of the element that goes to `R`. Once most of it is
-# gone, the difference has lost its digits, and it is computed from the elements.
-fn reflect[T: Real](h: Reflection[T], c: Column[T], slack: T) -> Column[T] {
-  r = Householder.reflect(h, c.below)
-  above = [r.first, ..c.above]
-  square = c.square.sub(r.first.mul(r.first))
-  if c.measured.mul(slack).less_than(square) {
-    Column(origin: c.origin, above:, below: r.rest, square:, measured: c.measured)
-  } else {
-    found = Kernel.dot(r.rest, 0, r.rest, 0, Array.size(r.rest))
-    Column(origin: c.origin, above:, below: r.rest, square: found, measured: found)
-  }
+fn without[T](left: Left[T], place: Int) -> Left[T] {
+  n = Array.size(left.origins) - 1
+  origins = left.origins
+  squares = left.squares
+  measured = left.measured
+  Left(
+    origins: Kernel.tabulate(n, |c| Kernel.at(origins, if c < place { c } else { c + 1 })),
+    squares: Kernel.tabulate(n, |c| Kernel.at(squares, if c < place { c } else { c + 1 })),
+    measured: Kernel.tabulate(n, |c| Kernel.at(measured, if c < place { c } else { c + 1 })),
+  )
+}
+
+# `left` after the elements `k` of its columns went to `R`. The square of a length falls by the square of
+# that element. Once most of it is gone, the difference has lost its digits, and it is computed from
+# the elements.
+fn shortened[T: Real](left: Left[T], held: Array[T], rows: Int, k: Int, slack: T) -> Left[T] {
+  origins = left.origins
+  before = left.measured
+  squares = left.squares
+  n = Array.size(origins)
+  fallen = Array.from_list(
+    List.range(0, n).map(|c| {
+      first = Kernel.at(held, Kernel.at(origins, c) * rows + k)
+      Kernel.at(squares, c).sub(first.mul(first))
+    }),
+  )
+  keeps = |c: Int| Real.less_than(Kernel.at(before, c).mul(slack), Kernel.at(fallen, c))
+  measured = Array.from_list(
+    List.range(0, n).map(|c| {
+      p = Kernel.at(origins, c) * rows + k + 1
+      if keeps(c) { Kernel.at(before, c) } else { Kernel.dot(held, p, held, p, rows - k - 1) }
+    }),
+  )
+  Left(
+    origins:,
+    squares: Array.from_list(
+      List.range(0, n).map(
+        |c| if keeps(c) { Kernel.at(fallen, c) } else { Kernel.at(measured, c) },
+      ),
+    ),
+    measured:,
+  )
+}
+
+# `R`, row after row. It has a row for each of `pivots`, which are its diagonal.
+fn trapezoid_of[T: Real](
+  held: Array[T],
+  rows: Int,
+  origins: Array[Int],
+  pivots: Array[T],
+  scale: T,
+) -> Array[T] {
+  n = Array.size(origins)
+  zero: T = Num.zero()
+  Kernel.tabulate(Array.size(pivots) * n, |p| {
+    i = p / n
+    j = p % n
+    if j < i {
+      zero
+    } else if i == j {
+      Kernel.at(pivots, i).mul(scale)
+    } else {
+      Kernel.at(held, Kernel.at(origins, j) * rows + i).mul(scale)
+    }
+  })
 }
 
 fn finish[T: Real](
   rows: Int,
-  steps: Int,
   reflections: List[Reflection[T]],
-  columns: List[Column[T]],
-  scale: T,
+  trapezoid: Matrix[T],
+  origins: Array[Int],
 ) -> PivotedQr[T] {
-  n = columns.length()
-  zero: T = Num.zero()
-  parts = columns.map(|c| {
-    x = Array.from_list(c.above.reverse())
-    known = Array.size(x)
-    Array.from_list(
-      List.range(0, steps).map(|i| if i < known { Kernel.at(x, i).mul(scale) } else { zero }),
-    )
-  })
-  # The columns are the rows of the transpose.
-  trapezoid = Matrix.from_array(n, steps, Array.concat(parts)).transpose()
+  (steps, n) = trapezoid.size()
   independent = count_pivots(trapezoid.to_array(), steps, n)
   across = if independent == n {
     None
@@ -128,14 +177,7 @@ fn finish[T: Real](
     top = Matrix.from_array(independent, n, Array.slice(trapezoid.to_array(), 0, independent * n))
     Some(Qr.factor(top.transpose()))
   }
-  PivotedQr(
-    size: rows,
-    reflections:,
-    trapezoid:,
-    origins: Array.from_list(columns.map(|c| c.origin)),
-    independent:,
-    across:,
-  )
+  PivotedQr(size: rows, reflections:, trapezoid:, origins:, independent:, across:)
 }
 
 # How many elements of the diagonal are not negligible next to the first. All of them if the first
@@ -182,7 +224,7 @@ pub fn solve[T: Real](q: PivotedQr[T], b: Vector[T]) -> Vector[T] {
   if b.size() != q.size {
     panic("PivotedQr.solve was given #{q.size} by #{n} and a vector of #{b.size()}")
   }
-  (c, _) = Householder.reflect_all(q.reflections, b.to_array())
+  c = Householder.reflect_all(q.reflections, b.to_array())
   known = Array.slice(c, 0, q.independent)
   y = q.across match {
     None -> Kernel.solve_upper(q.trapezoid.to_array(), n, known)

@@ -1,8 +1,10 @@
 # Householder reflections, `I - factor * v * transpose(v)`, for the factorizations built from them.
 # This module is for the others of this Pome, and may change without notice.
 #
-# A factorization drops the first element of a column after each reflection, so every step works on
-# shorter arrays, and each result is a new array.
+# The columns that the reflections change are held one after another in one array, so that each of them
+# is contiguous. Reflection `k` of a factorization leaves the first `k` elements of a column alone. In
+# each loop that writes an array, it is the last argument and one element is written per turn: the JS
+# target then copies it only once.
 
 import Math.Numeric.{Num, Real}
 import Std.Array
@@ -16,9 +18,6 @@ import Scaling
 ## another column overflows or is lost, whatever the sizes of the two columns are.
 pub type Reflection[T](v: Array[T], factor: T)
   derive Eq, Show
-
-## A column after a reflection: its first element, and the others.
-pub type Reflected[T](first: T, rest: Array[T])
 
 ## The reflection that takes `x` to `(pivot, 0, ..., 0)`, and `pivot`. The sign of `pivot` is
 ## opposite to that of the first element, so their difference does not cancel. For a column of zeros
@@ -58,115 +57,302 @@ fn plain_reflection_of[T: Real](x: Array[T], square: T) -> (Reflection[T], T) {
   }
 }
 
-## `x` after `h`. A defect if `x` has fewer elements than `h`.
-pub fn reflect[T: Real](h: Reflection[T], x: Array[T]) -> Reflected[T] {
-  v = h.v
-  n = Array.size(v)
-  k = h.factor.mul(Kernel.dot(v, 0, x, 0, n))
-  Reflected(
-    first: Kernel.at(x, 0).sub(Kernel.at(v, 0).mul(k)),
-    rest: Array.from_list(List.range(1, n).map(|i| Kernel.at(x, i).sub(Kernel.at(v, i).mul(k)))),
-  )
-}
-
-## `x` after all of `reflections`, the first one first: the first element after each of them, and
-## what is left behind those.
-pub fn reflect_all[T: Real](reflections: List[Reflection[T]], x: Array[T]) -> (Array[T], Array[T]) {
-  loop go(reflections:, x:, firsts: []) {
-    reflections match {
-      [] -> (Array.from_list(firsts.reverse()), x)
-      [h, ..more] -> {
-        r = reflect(h, x)
-        go(more, r.rest, [r.first, ..firsts])
-      }
-    }
-  }
-}
-
-## The opposite of `reflect_all`: the `x` that it takes to `firsts` and `rest`.
-pub fn restore[T: Real](
-  reflections: List[Reflection[T]],
-  firsts: Array[T],
-  rest: Array[T],
+## Applies `h` to the columns `which` of `columns`, each of `size` elements. The first `k` elements of a
+## column are left alone.
+pub fn reflect[T: Real](
+  h: Reflection[T],
+  k: Int,
+  columns: Array[T],
+  size: Int,
+  which: Array[Int],
 ) -> Array[T] {
-  loop go(left: reflections.reverse(), k: Array.size(firsts) - 1, x: rest) {
-    left match {
-      [] -> x
-      [h, ..more] -> {
-        # A reflection is its own inverse.
-        r = reflect(h, with_first(Kernel.at(firsts, k), x))
-        go(more, k - 1, with_first(r.first, r.rest))
-      }
-    }
-  }
-}
-
-fn with_first[T](first: T, rest: Array[T]) -> Array[T] {
-  Array.from_list(
-    List.range(0, Array.size(rest) + 1).map(
-      |i| if i == 0 { first } else { Kernel.at(rest, i - 1) },
+  v = h.v
+  n = size - k
+  # All inner products come first: the loop that writes `columns` may not hand it to `Kernel.dot`.
+  multiples = Array.from_list(
+    List.range(0, Array.size(which)).map(
+      |c| h.factor.mul(Kernel.dot(v, 0, columns, Kernel.at(which, c) * size + k, n)),
     ),
   )
-}
-
-## Column `j` of a matrix of `rows` rows, held row after row in `values`.
-pub fn column_of[T](values: Array[T], rows: Int, columns: Int, j: Int) -> Array[T] {
-  Array.from_list(List.range(0, rows).map(|i| Kernel.at(values, i * columns + j)))
-}
-
-## The matrix, row after row, whose row `i` is `i` zeros and then the elements of `rows[i]`.
-pub fn triangle[T: Num](rows: List[Array[T]]) -> Array[T] {
-  zero: T = Num.zero()
-  loop go(rows:, i: 0, parts: []) {
-    rows match {
-      []            -> Array.concat(parts.reverse())
-      [row, ..more] -> go(more, i + 1, [row, Kernel.filled(zero, i), ..parts])
+  # `i` is -1 when the start of the column and its multiple of `v` have to be read.
+  loop go(c: 0, i: -1, start: 0, multiple: Num.zero(), columns:) {
+    if i >= 0 && i < n {
+      p = start + i
+      next = Kernel.at(columns, p).sub(Kernel.at(v, i).mul(multiple))
+      go(c, i + 1, start, multiple, Array.set(columns, p, next))
+    } else if i >= n {
+      go(c + 1, -1, start, multiple, columns)
+    } else if c == Array.size(which) {
+      columns
+    } else {
+      go(c, 0, Kernel.at(which, c) * size + k, Kernel.at(multiples, c), columns)
     }
   }
 }
 
-## The reflections that make the matrix with the given columns triangular, the first one first, and
-## the rows of the triangle, each from the diagonal. There may not be more columns than rows.
-pub fn reduce[T: Real](columns: List[Array[T]]) -> (List[Reflection[T]], List[Array[T]]) {
-  loop go(left: columns, reflections: [], rows: []) {
+# `x` after `h`, which leaves its first `k` elements alone.
+fn reflect_one[T: Real](h: Reflection[T], k: Int, x: Array[T]) -> Array[T] {
+  v = h.v
+  n = Array.size(v)
+  multiple = h.factor.mul(Kernel.dot(v, 0, x, k, n))
+  loop go(i: 0, x:) {
+    if i == n {
+      x
+    } else {
+      go(i + 1, Array.set(x, k + i, Kernel.at(x, k + i).sub(Kernel.at(v, i).mul(multiple))))
+    }
+  }
+}
+
+## `x` after all of `reflections`, the first one first.
+pub fn reflect_all[T: Real](reflections: List[Reflection[T]], x: Array[T]) -> Array[T] {
+  loop go(left: reflections, k: 0, x:) {
     left match {
-      [] -> (reflections.reverse(), rows.reverse())
-      [column, ..more] -> {
-        (h, pivot) = reflection_of(column)
-        reflected = more.map(|c| reflect(h, c))
-        row = Array.from_list([pivot, ..reflected.map(|r| r.first)])
-        go(reflected.map(|r| r.rest), [h, ..reflections], [row, ..rows])
+      []          -> x
+      [h, ..more] -> go(more, k + 1, reflect_one(h, k, x))
+    }
+  }
+}
+
+## The opposite of `reflect_all`: the `x` that it takes to `y`.
+pub fn restore[T: Real](reflections: List[Reflection[T]], y: Array[T]) -> Array[T] {
+  # A reflection is its own inverse.
+  loop go(left: reflections.reverse(), k: reflections.length() - 1, x: y) {
+    left match {
+      []          -> x
+      [h, ..more] -> go(more, k - 1, reflect_one(h, k, x))
+    }
+  }
+}
+
+# Up to this many columns, reflections are applied one by one: for so few, making groups costs more than
+# it saves. The two ways round differently, so this number is part of what the results are.
+const SMALL: Int = 24
+
+# Up to four reflections that follow each other, as one step. They leave the first `k` to `k + 3`
+# elements of a column alone. `v` holds four rows of `size` elements for the elements from `k`: the `v`
+# of each reflection behind the zeros that it lacks. `factors` holds four, which are 0 for the
+# reflections that are missing.
+type Group[T](size: Int, v: Array[T], factors: Array[T])
+
+fn group_of[T: Real](reflections: List[Reflection[T]], size: Int) -> Group[T] {
+  zero: T = Num.zero()
+  loop go(left: reflections, c: 0, parts: [], factors: []) {
+    if c == 4 {
+      Group(size:, v: Array.concat(parts.reverse()), factors: Array.from_list(factors.reverse()))
+    } else {
+      left match {
+        [] -> go([], c + 1, [Kernel.filled(zero, size), ..parts], [zero, ..factors])
+        [h, ..more] -> go(
+          more,
+          c + 1,
+          [h.v, Kernel.filled(zero, c), ..parts],
+          [h.factor, ..factors],
+        )
       }
     }
   }
+}
+
+# Applies the reflections of `g` to the columns from `first` to `count`, each of `size` elements: from
+# the first reflection to the last, or from the last to the first if `backward`.
+#
+# The inner products are all taken with the column as it is at the start. Reflection `b` needs that with
+# the column after the ones before it, so the part that those took away is subtracted.
+fn reflect_group[T: Real](
+  g: Group[T],
+  backward: Bool,
+  columns: Array[T],
+  size: Int,
+  first: Int,
+  count: Int,
+) -> Array[T] {
+  v = g.v
+  n = g.size
+  k = size - n
+  # Where the rows of `v` start, in the order of the reflections.
+  r0 = if backward { 3 * n } else { 0 }
+  r1 = if backward { 2 * n } else { n }
+  r2 = if backward { n } else { 2 * n }
+  r3 = if backward { 0 } else { 3 * n }
+  f0 = Kernel.at(g.factors, if backward { 3 } else { 0 })
+  f1 = Kernel.at(g.factors, if backward { 2 } else { 1 })
+  f2 = Kernel.at(g.factors, if backward { 1 } else { 2 })
+  f3 = Kernel.at(g.factors, if backward { 0 } else { 3 })
+  v10 = Kernel.dot(v, r1, v, r0, n)
+  v20 = Kernel.dot(v, r2, v, r0, n)
+  v21 = Kernel.dot(v, r2, v, r1, n)
+  v30 = Kernel.dot(v, r3, v, r0, n)
+  v31 = Kernel.dot(v, r3, v, r1, n)
+  v32 = Kernel.dot(v, r3, v, r2, n)
+  m = count - first
+  t0 = Array.from_list(
+    List.range(0, m).map(|c| f0.mul(Kernel.dot(v, r0, columns, (first + c) * size + k, n))),
+  )
+  t1 = Array.from_list(
+    List.range(0, m).map(|c| {
+      product = Kernel.dot(v, r1, columns, (first + c) * size + k, n)
+      f1.mul(product.sub(v10.mul(Kernel.at(t0, c))))
+    }),
+  )
+  t2 = Array.from_list(
+    List.range(0, m).map(|c| {
+      product = Kernel.dot(v, r2, columns, (first + c) * size + k, n)
+      f2.mul(product.sub(v20.mul(Kernel.at(t0, c))).sub(v21.mul(Kernel.at(t1, c))))
+    }),
+  )
+  t3 = Array.from_list(
+    List.range(0, m).map(|c| {
+      product = Kernel.dot(v, r3, columns, (first + c) * size + k, n)
+      f3.mul(
+        product.sub(v30.mul(Kernel.at(t0, c))).sub(v31.mul(Kernel.at(t1, c))).sub(
+          v32.mul(Kernel.at(t2, c)),
+        ),
+      )
+    }),
+  )
+  # `m0` to `m3` are the multiples for column `first + c`. `i` is -1 when they have to be read.
+  zero: T = Num.zero()
+  loop go(c: 0, i: -1, m0: zero, m1: zero, m2: zero, m3: zero, columns:) {
+    if i >= 0 && i < n {
+      p = (first + c) * size + k + i
+      next = Kernel.at(columns, p).sub(m0.mul(Kernel.at(v, r0 + i))).sub(
+        m1.mul(Kernel.at(v, r1 + i)),
+      ).sub(m2.mul(Kernel.at(v, r2 + i))).sub(m3.mul(Kernel.at(v, r3 + i)))
+      go(c, i + 1, m0, m1, m2, m3, Array.set(columns, p, next))
+    } else if i >= n {
+      go(c + 1, -1, m0, m1, m2, m3, columns)
+    } else if c == m {
+      columns
+    } else {
+      go(c, 0, Kernel.at(t0, c), Kernel.at(t1, c), Kernel.at(t2, c), Kernel.at(t3, c), columns)
+    }
+  }
+}
+
+## The reflections that make a matrix triangular, the first one first, and the triangle, row after row.
+## `columns` holds the `count` columns of the matrix, each of `size` elements. There may not be more
+## columns than rows.
+pub fn reduce[T: Real](
+  columns: Array[T],
+  size: Int,
+  count: Int,
+) -> (List[Reflection[T]], Array[T]) {
+  # Some columns are taken out and reduced, and then their reflections change the ones after them, four
+  # at once. A small matrix is taken out whole.
+  width = if count <= SMALL { count } else { 4 }
+  loop go(k: 0, groups: [], done: [], pivots: [], columns:) {
+    if k >= count {
+      pivots = Array.from_list(pivots.reverse())
+      (groups.reverse().flat_map(|g| g), triangle(Array.concat(done.reverse()), size, pivots))
+    } else {
+      next = Int.min(k + width, count)
+      some = Array.slice(columns, k * size, next * size)
+      (reflections, pivots, some) = reduce_some(some, size, k, next - k, pivots)
+      columns = if next == count {
+        columns
+      } else {
+        reflect_group(group_of(reflections, size - k), False, columns, size, next, count)
+      }
+      go(next, [reflections, ..groups], [some, ..done], pivots, columns)
+    }
+  }
+}
+
+# Reduces the `count` columns of `columns` from their element `k`. Puts the new elements of the diagonal
+# in front of `pivots`.
+fn reduce_some[T: Real](
+  columns: Array[T],
+  size: Int,
+  k: Int,
+  count: Int,
+  pivots: List[T],
+) -> (List[Reflection[T]], List[T], Array[T]) {
+  loop go(c: 0, reflections: [], pivots:, columns:) {
+    if c == count {
+      (reflections.reverse(), pivots, columns)
+    } else {
+      (h, pivot) = reflection_of(Array.slice(columns, c * size + k + c, (c + 1) * size))
+      others = Array.from_list(List.range(c + 1, count))
+      go(c + 1, [h, ..reflections], [pivot, ..pivots], reflect(h, k + c, columns, size, others))
+    }
+  }
+}
+
+fn triangle[T: Num](columns: Array[T], size: Int, pivots: Array[T]) -> Array[T] {
+  n = Array.size(pivots)
+  zero: T = Num.zero()
+  Kernel.tabulate(n * n, |p| {
+    i = p / n
+    j = p % n
+    if j < i {
+      zero
+    } else if i == j {
+      Kernel.at(pivots, i)
+    } else {
+      Kernel.at(columns, j * size + i)
+    }
+  })
 }
 
 ## Vectors of the length 1 that are at right angles to each other and to `columns`, as many as there
 ## can be. `columns` have `size` elements, the length 1 and are at right angles to each other.
 pub fn complement[T: Real](columns: List[Array[T]], size: Int) -> List[Array[T]] {
-  (reflections, _) = reduce(columns)
-  columns_of(reflections, size, size).drop(reflections.length())
+  known = columns.length()
+  (reflections, _) = reduce(Array.concat(columns), size, known)
+  all = columns_of(reflections, size, size)
+  List.range(known, size).map(|j| Array.slice(all, j * size, (j + 1) * size))
 }
 
 ## The first `count` columns of the product of `reflections`, the first one first, for columns of
-## `size` elements.
-pub fn columns_of[T: Real](
-  reflections: List[Reflection[T]],
-  count: Int,
-  size: Int,
-) -> List[Array[T]] {
+## `size` elements: one column after another. There may not be more reflections than columns.
+pub fn columns_of[T: Real](reflections: List[Reflection[T]], count: Int, size: Int) -> Array[T] {
   zero: T = Num.zero()
   one: T = Num.one()
-  known = reflections.length()
-  List.range(0, count).map(|j| {
-    firsts = Array.from_list(List.range(0, known).map(|i| if i == j { one } else { zero }))
-    rest = Array.from_list(List.range(known, size).map(|i| if i == j { one } else { zero }))
-    restore(reflections, firsts, rest)
-  })
+  start = Kernel.tabulate(count * size, |p| if p / size == p % size { one } else { zero })
+  if count <= SMALL {
+    loop go(left: reflections.reverse(), k: reflections.length() - 1, columns: start) {
+      left match {
+        [] -> columns
+        [h, ..more] -> {
+          which = Array.from_list(List.range(first_changed(h.v, k), count))
+          go(more, k - 1, reflect(h, k, columns, size, which))
+        }
+      }
+    }
+  } else {
+    loop go(left: grouped(reflections, size), columns: start) {
+      left match {
+        [] -> columns
+        [g, ..more] -> {
+          first = first_changed(g.v, size - g.size)
+          go(more, reflect_group(g, True, columns, size, first, count))
+        }
+      }
+    }
+  }
+}
+
+# The first column that reflections change which leave the first `k` elements alone. Column `j` still has
+# only zeros below those if `j` is less than `k`. They stay zeros, unless `v` holds a value that is not
+# a number, which has to reach every column. A number that carries a derivative counts by its value: a
+# derivative that is not a number reaches only the columns that depend on it.
+fn first_changed[T: Real](v: Array[T], k: Int) -> Int {
+  if Scaling.is_nan(Kernel.dot(v, 0, v, 0, Array.size(v))) { 0 } else { k }
+}
+
+# Each four of `reflections` as a group, the last group first.
+fn grouped[T: Real](reflections: List[Reflection[T]], size: Int) -> List[Group[T]] {
+  loop go(left: reflections, size:, groups: []) {
+    left match {
+      [] -> groups
+      _  -> go(left.drop(4), size - 4, [group_of(left.take(4), size), ..groups])
+    }
+  }
 }
 
 ## The matrix with the columns that `columns_of` gives.
 pub fn orthogonal[T: Real](reflections: List[Reflection[T]], count: Int, size: Int) -> Matrix[T] {
   # The columns are the rows of the transpose.
-  Matrix.from_array(count, size, Array.concat(columns_of(reflections, count, size))).transpose()
+  Matrix.from_array(count, size, columns_of(reflections, count, size)).transpose()
 }
