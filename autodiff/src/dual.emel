@@ -10,12 +10,15 @@
 #
 # A function of several arguments is differentiated by one at a time: that argument is a `variable`
 # and the others are `constant`. `Dual[Dual[Float]]` gives second derivatives.
+# The scaled formulas for `exp`, `log` and `pow` target these two derivative
+# levels over binary64. They do not implement a general higher-order expansion.
 #
 # `less_than` looks only at the value, so the derivative is that of the branch taken. `==` compares
 # the slopes too.
 #
-# Where a derivative is infinite, as that of `sqrt` at 0 and of `asin` and `acos` at 1 and -1, the
+# Where a derivative is infinite, as for `sqrt` and `log` at 0 and `asin` and `acos` at 1 and -1, the
 # slope of an argument that does not change is not a number, and neither is that of a sum it is in.
+# This also holds for a zero base raised to a power between 0 and 1.
 
 import Math.Numeric.{Num, Real}
 
@@ -98,6 +101,39 @@ impl Dual[T: Real]: Real {
     root = Real.sqrt(x.value)
     Dual(value: root, slope: x.slope.div(root.add(root)))
   }
+  fn exp(x) {
+    zero: T = Num.zero()
+    value = Real.exp(x.value)
+    slope = if finite(x.value) && finite(x.slope) && supports_split(zero) {
+      (a, da) = split(x.value)
+      e = exponential(a)
+      unary_slope(x.slope, da, e, e, e)
+    } else {
+      x.slope.mul(value)
+    }
+    Dual(value:, slope:)
+  }
+  fn log(x) {
+    zero: T = Num.zero()
+    value = Real.log(x.value)
+    slope = if x.value.less_than(zero) {
+      # The quotient alone would give a finite slope outside the domain.
+      value
+    } else if !finite(x.value) || is_zero(x.value) || !finite(x.slope) || !supports_split(zero) {
+      x.slope.div(x.value)
+    } else {
+      (a, da) = split(x.value)
+      inverse = scaled(Num.one()).over(scaled(a))
+      second = inverse.times(inverse).opposite()
+      third = second.times(inverse).times(scaled(Real.from_int(2))).opposite()
+      unary_slope(x.slope, da, inverse, second, third)
+    }
+    Dual(value:, slope:)
+  }
+  fn pow(x, y) {
+    power = Real.pow(x.value, y.value)
+    Dual(value: power, slope: power_slope(x, y, power))
+  }
   fn sin(x) { Dual(value: Real.sin(x.value), slope: x.slope.mul(Real.cos(x.value))) }
   fn cos(x) { Dual(value: Real.cos(x.value), slope: x.slope.mul(Real.sin(x.value)).neg()) }
   fn tan(x) {
@@ -116,6 +152,351 @@ impl Dual[T: Real]: Real {
     )
   }
   fn pi() { constant(Real.pi()) }
+}
+
+fn finite[T: Real](x: T) -> Bool {
+  x.sub(x).less_than(Num.one())
+}
+
+fn absolute[T: Real](x: T) -> T {
+  if x.less_than(Num.zero()) { x.neg() } else { x }
+}
+
+# The order ignores the slopes of nested duals. NaN is unordered, not zero.
+fn is_zero[T: Real](x: T) -> Bool {
+  zero: T = Num.zero()
+  x.less_than(Num.one()) && !x.less_than(zero) && !zero.less_than(x)
+}
+
+const ANCHOR: Float = 8.98846567431158e307
+
+# Other Real implementations need not have binary64 precision or exponent range.
+# Use the ordinary chain rule if they cannot separate changes this way.
+fn supports_split[T: Real](zero: T) -> Bool {
+  anchor: T = Real.from_float(ANCHOR)
+  boundary: T = Real.from_float(9007199254740992.0)
+  finite(anchor)
+    && zero.less_than(Real.from_float(5.0e-324))
+    && is_zero(boundary.add(Num.one()).sub(boundary))
+}
+
+# Separate a finite value from all its inner changes. Rounding affects only the value,
+# while adding a constant leaves every slope unchanged. At 2^1023 even the smaller gap
+# to a binary64 neighbour is 2^970, so a remainder below 2^969 rounds away.
+fn split[T: Real](x: T) -> (T, T) {
+  anchor: T = Real.from_float(ANCHOR)
+  limit: T = Real.from_float(4.9896007738368e291)
+  small = if absolute(x).less_than(limit) {
+    x
+  } else {
+    # Subtract only when the remainder is within a factor of two of the step.
+    # Unlike scaling down x, these exact subtractions preserve subnormal slopes.
+    sign = if x.less_than(Num.zero()) { anchor.neg() } else { anchor }
+    loop remove(r: x, step: sign) {
+      if absolute(r).less_than(limit) {
+        r
+      } else {
+        next = if absolute(r).less_than(absolute(step)) { r } else { r.sub(step) }
+        remove(next, step.mul(Real.from_float(0.5)))
+      }
+    }
+  }
+  change = small.add(anchor).sub(anchor)
+  (x.sub(change), change)
+}
+
+# Keep coefficients separate from the seeds until the last product. A coefficient
+# denotes m * 2^(256*k), with |m| in [2^-128, 2^128) or zero. Products and quotients
+# of two mantissas are normal, even when a partial derivative would not fit.
+type Scaled[T](m: T, k: Int)
+
+const UP: Float = 1.157920892373162e77
+const DOWN: Float = 8.636168555094445e-78
+
+fn normalize[T: Real](m: T, k: Int) -> Scaled[T] {
+  a = absolute(m)
+  if is_zero(a) || !finite(a) {
+    Scaled(m, 0)
+  } else if a.less_than(Real.from_float(2.938735877055719e-39)) {
+    normalize(m.mul(Real.from_float(UP)), k - 1)
+  } else if Real.less_than(a, Real.from_float(3.402823669209385e38)) {
+    Scaled(m, k)
+  } else {
+    normalize(m.mul(Real.from_float(DOWN)), k + 1)
+  }
+}
+
+fn scaled[T: Real](x: T) -> Scaled[T] {
+  normalize(x, 0)
+}
+
+fn times[T: Real](a: Scaled[T], b: Scaled[T]) -> Scaled[T] {
+  normalize(a.m.mul(b.m), a.k + b.k)
+}
+
+fn over[T: Real](a: Scaled[T], b: Scaled[T]) -> Scaled[T] {
+  normalize(a.m.div(b.m), a.k - b.k)
+}
+
+fn opposite[T: Real](a: Scaled[T]) -> Scaled[T] {
+  Scaled(a.m.neg(), a.k)
+}
+
+fn plus[T: Real](a: Scaled[T], b: Scaled[T]) -> Scaled[T] {
+  if is_zero(a.m) {
+    b
+  } else if is_zero(b.m) {
+    a
+  } else if a.k < b.k {
+    b.plus(a)
+  } else if a.k == b.k {
+    normalize(a.m.add(b.m), a.k)
+  } else if a.k == b.k + 1 {
+    normalize(a.m.add(b.m.mul(Real.from_float(DOWN))), a.k)
+  } else {
+    # The smaller addend is less than 2^-256 of the larger one.
+    a
+  }
+}
+
+# Apply a coefficient to a change of unknown magnitude. All steps go in the
+# same direction. Keep the only non-power-of-two factor for the last step.
+fn apply[T: Real](a: Scaled[T], change: T) -> T {
+  if a.k == 0 {
+    change.mul(a.m)
+  } else {
+    factor: T = Real.from_float(if a.k > 0 { UP } else { DOWN })
+    loop shift(r: change, n: Int.abs(a.k)) {
+      if n == 1 {
+        r.mul(a.m.mul(factor))
+      } else {
+        shift(r.mul(factor), n - 1)
+      }
+    }
+  }
+}
+
+# With B = 2^256, a term is high * B^(k+1) + low * B^max(k-1, 0).
+# The change has value zero. Its inner slope can be any finite Float and
+# cannot be inspected with less_than. Split it before applying the coefficient.
+type Term[T](high: T, low: T, k: Int)
+
+fn term[T: Real](a: Scaled[T], change: T) -> Term[T] {
+  if a.k < 0 {
+    # The entire product is smaller than 2^-128 times the largest Float.
+    Term(Num.zero(), a.apply(change), 0)
+  } else {
+    up: T = Real.from_float(UP)
+    down: T = Real.from_float(DOWN)
+    q = change.mul(down).mul(down)
+    # If division by B^2 rounded a subnormal, the difference recovers the
+    # discarded bits. Otherwise this subtraction gives exactly zero.
+    r = change.sub(q.mul(up).mul(up))
+    # For m != 0, m*B makes even the smallest nonzero q normal. The product
+    # stays below 2^896 for a maximum input. Apply the same factor to r
+    # unless its contribution is already at the final scale.
+    factor = a.m.mul(up)
+    low = if a.k == 0 { r.mul(a.m) } else { r.mul(factor) }
+    Term(q.mul(factor), low, a.k)
+  }
+}
+
+# Add all contributions at one scale before moving to the next. In the
+# usual case k = 0 for every term, so the loop takes just two passes.
+fn combine[T: Real](terms: List[Term[T]]) -> T {
+  up: T = Real.from_float(UP)
+  zero: T = Num.zero()
+  highest = terms.fold(0, |k, t| Int.max(k, t.k)) + 1
+  loop sum(level: highest, carry: zero) {
+    value = terms.fold(carry, |total, t| {
+      if level == t.k + 1 {
+        total.add(t.high)
+      } else if level == Int.max(0, t.k - 1) {
+        total.add(t.low)
+      } else {
+        total
+      }
+    })
+    if level == 0 { value } else { sum(level - 1, value.mul(up)) }
+  }
+}
+
+# A constant that overflows still has zero inner slopes. Repeated multiplication
+# after the overflow would introduce infinity times zero in the product rule.
+fn rounded[T: Real](a: Scaled[T]) -> T {
+  if a.k > 4 {
+    inf: T = Real.from_float(1.0 / 0.0)
+    if a.m.less_than(Num.zero()) { inf.neg() } else { inf }
+  } else {
+    a.apply(Num.one())
+  }
+}
+
+fn square[T: Real](a: Scaled[T]) -> Scaled[T] {
+  a.times(a)
+}
+
+fn in_range[T: Real](x: T) -> Bool {
+  finite(x) && !absolute(x).less_than(Real.from_float(2.2250738585072014e-308))
+}
+
+# A fourth root fits whenever an exponential can be brought back into range
+# by two finite nonzero seeds. A zero seed must still give zero beyond that.
+fn exponential[T: Real](x: T) -> Scaled[T] {
+  e = Real.exp(x)
+  if in_range(e) {
+    scaled(e)
+  } else if Real.less_than(Real.from_int(2304), absolute(x)) {
+    Scaled(Num.one(), if x.less_than(Num.zero()) { -16 } else { 16 })
+  } else {
+    scaled(Real.exp(x.mul(Real.from_float(0.25)))).square().square()
+  }
+}
+
+# Use progressively smaller powers only if taking the full power would lose
+# information. Preserve the sign of a negative base's odd power, even at -0.
+fn scaled_power[T: Real](x: T, y: T) -> Scaled[T] {
+  p = Real.pow(x, y)
+  if in_range(p) {
+    scaled(p)
+  } else {
+    a = absolute(x)
+    q = Real.pow(a, y.mul(Real.from_float(0.25)))
+    magnitude = if in_range(q) {
+      scaled(q).square().square()
+    } else {
+      r = Real.pow(a, y.mul(Real.from_float(0.125)))
+      if in_range(r) {
+        scaled(r).square().square().square()
+      } else {
+        # Even two divisions by the smallest base and two maximum seeds
+        # cannot compensate for a binary exponent beyond +/-8176.
+        Scaled(Num.one(), if is_zero(p) { -32 } else { 32 })
+      }
+    }
+    zero: T = Num.zero()
+    one: T = Num.one()
+    negative = p.less_than(zero) || is_zero(p) && one.div(p).less_than(zero)
+    if negative { magnitude.opposite() } else { magnitude }
+  }
+}
+
+# For an outer seed s+ds and an inner change dx, the mixed derivative is
+# f' ds + f'' s dx. Quadratic terms in the changes vanish in Dual[Float]
+# and preserve another level of nesting for a fixed exponent.
+fn unary_slope[T: Real](
+  seed: T,
+  dx: T,
+  first: Scaled[T],
+  second: Scaled[T],
+  third: Scaled[T],
+) -> T {
+  (s, ds) = split(seed)
+  a = scaled(s)
+  half = scaled(Real.from_float(0.5))
+  first.times(a).rounded().add(combine([first.term(ds), second.times(a).term(dx)])).add(
+    second.apply(ds.mul(dx)),
+  ).add(third.times(a).times(half).apply(dx.mul(dx)))
+}
+
+fn power_slope[T: Real](x: Dual[T], y: Dual[T], power: T) -> T {
+  zero: T = Num.zero()
+  one: T = Num.one()
+  if (is_zero(x.value) || x.value.less_than(zero)) && is_zero(y.value) && is_zero(y.slope) {
+    # A fixed zero exponent is constant. Changes of the exponent in either
+    # direction still propagate an error one level down.
+    Real.log(power.mul(Real.pow(x.value, y.slope)))
+  } else if is_zero(x.value) {
+    if !is_zero(y.slope) && !zero.less_than(y.value) {
+      zero.div(zero)
+    } else if zero.less_than(y.value) && y.value.less_than(one) {
+      x.slope.div(zero)
+    } else if is_zero(y.value.sub(one)) {
+      # At a quadratic zero the exponent may vary while x' is zero and x'' is not.
+      x.slope
+    } else if is_zero(y.value.sub(one.add(one))) {
+      # Multiply by the zero base before doubling a possibly large seed.
+      x.slope.mul(x.value).mul(one.add(one))
+    } else if one.less_than(y.value) && (is_zero(x.slope) || one.add(one).less_than(y.value)) {
+      zero
+    } else {
+      x.slope.mul(Real.pow(x.value, y.value.sub(one))).mul(y.value)
+    }
+  } else if x.value.less_than(zero) && !is_zero(y.slope) {
+    zero.div(zero)
+  } else if !(power.less_than(one) || zero.less_than(power)) {
+    # A negative base and a noninteger exponent have no real power.
+    power
+  } else if !finite(x.value) || !finite(y.value) || !finite(x.slope) || !finite(y.slope) {
+    base = x.slope.mul(y.value).mul(Real.pow(x.value, y.value.sub(one)))
+    if is_zero(y.slope) { base } else { base.add(y.slope.mul(Real.log(x.value)).mul(power)) }
+  } else if !supports_split(zero) {
+    base = x.slope.mul(y.value).mul(power.div(x.value))
+    if x.value.less_than(zero) {
+      base.add(Real.log(Real.pow(x.value, y.slope)))
+    } else {
+      base.add(y.slope.mul(Real.log(x.value)).mul(power))
+    }
+  } else {
+    (a, da) = split(x.value)
+    (b, db) = split(y.value)
+    u = scaled(a)
+    v = scaled(b)
+    p = scaled_power(a, b)
+    # y = 1 and y = 2 give exact derivatives even for subnormal or huge bases.
+    ratio = if is_zero(b.sub(one)) {
+      scaled(one)
+    } else if is_zero(b.sub(one.add(one))) {
+      u
+    } else {
+      p.over(u)
+    }
+    fx = if absolute(b).less_than(one) { v.over(u).times(p) } else { ratio.times(v) }
+    fxx = fx.times(scaled(b.sub(one))).over(u)
+    if a.less_than(zero) {
+      # Only fixed integer exponents are real in a neighbourhood of a negative base.
+      # log(x^0) is zero and reveals a moving exponent at the next derivative.
+      fxxx = fxx.times(scaled(b.sub(one.add(one)))).over(u)
+      base = unary_slope(x.slope, da, fx, fxx, fxxx)
+      base.add(Real.log(Real.pow(a, db))).add(Real.log(Real.pow(a, y.slope)))
+    } else {
+      logarithm = scaled(Real.log(a))
+      fy = p.times(logarithm)
+      (sx, ds) = split(x.slope)
+      (sy, dt) = split(y.slope)
+      s = scaled(sx)
+      t = scaled(sy)
+      first = fx.times(s).plus(fy.times(t)).rounded()
+      # Keep the two curvature terms at the same scales as the Hessian terms.
+      base_change = fx.term(ds)
+      exponent_change = fy.term(dt)
+      mixed = if !is_zero(b) && is_zero(b.sub(one).add(one)) {
+        # For a small exponent, y-1 can round to -1. Differentiate
+        # g = s*y/x + t*log(x), then use d(p*g) = g*dp + p*dg.
+        # Add the terms of dg together before the smaller terms from g*dp.
+        h = s.times(v).over(u)
+        g = h.plus(t.times(logarithm))
+        combine(
+          [
+            ratio.times(t.plus(h.opposite())).term(da),
+            ratio.times(s).term(db),
+            fx.times(g).term(da),
+            fy.times(g).term(db),
+            base_change,
+            exponent_change,
+          ],
+        )
+      } else {
+        # Near y=1 the direct second partial retains the small difference y-1.
+        fxy = ratio.times(scaled(one).plus(v.times(logarithm)))
+        fyy = fy.times(logarithm)
+        ax = fxx.times(s).plus(fxy.times(t))
+        ay = fxy.times(s).plus(fyy.times(t))
+        combine([ax.term(da), ay.term(db), base_change, exponent_change])
+      }
+      first.add(mixed)
+    }
+  }
 }
 
 fn one_plus_square[T: Num](x: T) -> T {

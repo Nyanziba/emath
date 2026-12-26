@@ -1,0 +1,585 @@
+import Dual
+import Dual.{Dual}
+import Math.Numeric.{Num, Real}
+
+# Nonintegral references use 100 decimal digits in mpmath. Allow eight binary64 epsilons
+# for the products and quotients of these well-conditioned derivatives, even near zero.
+fn close(actual: Float, expected: Float) -> Bool {
+  Float.abs(actual - expected) <= 1.8e-15 * Float.abs(expected)
+}
+
+fn second(f: fn(Dual[Dual[Float]]) -> Dual[Dual[Float]], x: Float) -> Float {
+  Dual.derivative(|t| Dual.derivative(f, t), x)
+}
+
+fn by_base(x: Float, y: Float) -> Float {
+  Dual.derivative(|t| Real.pow(t, Dual.constant(y)), x)
+}
+
+fn by_exponent(x: Float, y: Float) -> Float {
+  Dual.derivative(|t| Real.pow(Dual.constant(x), t), y)
+}
+
+@test
+fn cube_at_two() {
+  cube = Real.pow(Dual.variable(2.0), Dual.constant(3.0))
+  assert cube.value == 8.0
+  assert cube.slope == 12.0
+  assert Dual.derivative(|x| Real.log(x), 2.0) == 0.5
+  assert Dual.derivative(|x| Real.exp(x), 0.0) == 1.0
+}
+
+@test
+fn exp_and_log() {
+  e = Real.exp(Dual.variable(0.5))
+  assert close(e.value, 1.64872127070012814685)
+  assert e.slope == e.value
+  assert second(|x| Real.exp(x), 0.5) == e.value
+  assert close(Real.log(Dual.variable(2.0)).value, 0.693147180559945309417)
+  assert second(|x| Real.log(x), 0.5) == -4.0
+  assert Real.exp(Dual.constant(0.5)).slope == 0.0
+  assert Real.log(Dual.constant(0.5)).slope == 0.0
+}
+
+@test
+fn exp_and_log_are_inverses() {
+  [0.125, 0.5, 1.0, 2.0, 8.0].each(|x| {
+    forward = Real.exp(Real.log(Dual.variable(x)))
+    assert close(forward.value, x)
+    assert close(forward.slope, 1.0)
+    backward = Real.log(Real.exp(Dual.variable(x)))
+    assert close(backward.value, x)
+    assert close(backward.slope, 1.0)
+  })
+}
+
+@test
+fn logarithm_at_the_boundary_and_outside() {
+  infinity = 1.0 / 0.0
+  assert Real.log(Dual.variable(0.0)) == Dual(value: -infinity, slope: infinity)
+  assert Real.log(Dual.variable(-0.0)) == Dual(value: -infinity, slope: -infinity)
+  assert Float.is_nan(Real.log(Dual.constant(0.0)).slope)
+  assert Real.log(Dual.variable(infinity)).slope == 0.0
+  negative = Real.log(Dual.variable(-2.0))
+  assert Float.is_nan(negative.value)
+  assert Float.is_nan(negative.slope)
+  assert Float.is_nan(second(|x| Real.log(x), -2.0))
+  assert Float.is_nan(Real.log(Dual.constant(-infinity)).slope)
+  assert Float.is_nan(Real.log(Dual.variable(0.0 / 0.0)).slope)
+  assert Real.exp(Dual.variable(-infinity)) == Dual(value: 0.0, slope: 0.0)
+  assert Real.exp(Dual.variable(infinity)).slope == infinity
+  assert Float.is_nan(Real.exp(Dual.constant(infinity)).slope)
+}
+
+@test
+fn powers_by_either_or_both_arguments() {
+  assert close(by_base(2.0, 2.5), 7.07106781186547524401)
+  assert close(by_exponent(2.0, 2.5), 3.92103257387418876686)
+  assert close(second(|x| Real.pow(x, Real.from_float(2.5)), 2.0), 5.30330085889910643301)
+  assert close(second(|y| Real.pow(Real.from_float(2.0), y), 2.5), 2.71785267346459941635)
+  assert close(Dual.derivative(|x| Real.pow(x, x), 2.0), 6.77258872223978123767)
+  assert close(second(|x| Real.pow(x, x), 2.0), 13.466989500152368174)
+  # A zero first derivative need not be constant in the other direction.
+  assert close(second(|x| Real.pow(Real.from_float(2.0), x.mul(x)), 0.0), 1.38629436111989061883)
+  assert Real.pow(Dual.constant(2.0), Dual.constant(2.5)).slope == 0.0
+}
+
+@test
+fn power_mixed_derivatives() {
+  first_x = |y: Dual[Float]| Dual.derivative(|x| Real.pow(x, Dual.constant(y)), Dual.constant(2.0))
+  first_y = |x: Dual[Float]| Dual.derivative(|y| Real.pow(Dual.constant(x), y), Dual.constant(2.5))
+  # x^(y-1) * (1 + y log(x)) in both orders.
+  assert close(Dual.derivative(first_x, 2.5), 7.72971784208892605617)
+  assert close(Dual.derivative(first_y, 2.0), 7.72971784208892605617)
+  assert Dual.derivative(first_x, 0.0) == 0.5
+}
+
+@test
+fn power_jacobian() {
+  f = |xs: List[Dual[Float]]| xs match {
+    [x, y] -> [Real.pow(x, y), Real.log(x)]
+    _      -> []
+  }
+  (values, rows) = Dual.jacobian(f, [2.0, 3.0])
+  assert values == [8.0, Real.log(2.0)]
+  assert rows == [[12.0, 8.0 * Real.log(2.0)], [0.5, 0.0]]
+}
+
+@test
+fn negative_base_requires_a_fixed_integer_exponent() {
+  assert by_base(-2.0, 3.0) == 12.0
+  assert by_base(-2.0, -1.0) == -0.25
+  assert by_base(-2.0, -2.0) == 0.25
+  assert by_base(-2.0, 0.0) == 0.0
+  assert second(|x| Real.pow(x, Real.from_int(3)), -2.0) == -12.0
+  assert second(|x| Real.pow(x, Real.from_int(-2)), -2.0) == 0.375
+  assert Float.is_nan(by_exponent(-2.0, 3.0))
+  assert Float.is_nan(by_base(-2.0, 0.5))
+  # Subtracting one would round away the fraction or leave an even integer unchanged.
+  assert Float.is_nan(by_base(-2.0, 1.0e-30))
+  assert by_base(-1.0, 1.0e16) == -1.0e16
+  assert close(second(|x| Real.pow(x, Real.from_int(3)), -1.0e200), -6.0e200)
+  assert close(second(|x| Real.pow(x, Real.from_int(3)), -1.0e-200), -6.0e-200)
+}
+
+@test
+fn zero_base() {
+  assert by_base(0.0, 0.0) == 0.0
+  assert by_base(0.0, 0.5) == 1.0 / 0.0
+  assert by_base(0.0, 1.0) == 1.0
+  assert by_base(0.0, 2.0) == 0.0
+  assert by_base(0.0, -1.0) == -1.0 / 0.0
+  assert second(|x| Real.pow(x, Real.from_int(2)), 0.0) == 2.0
+  assert Float.is_nan(by_exponent(0.0, 0.0))
+  # As for sqrt, a zero seed times an infinite derivative gives NaN.
+  assert Float.is_nan(by_exponent(0.0, 0.5))
+  assert by_exponent(0.0, 1.0) == 0.0
+  assert by_exponent(0.0, 2.0) == 0.0
+}
+
+@test
+fn slopes_can_be_in_range_even_when_the_values_are_not() {
+  assert close(Real.exp(Dual(value: 710.0, slope: 0.5)).slope, 1.11699738308085551563e308)
+  assert close(Real.exp(Dual(value: -750.0, slope: 1.0e20)).slope, 1.90168496347500644e-306)
+  assert by_base(1.0e308, 1.0) == 1.0
+  assert by_base(1.0e154, 2.0) == 2.0e154
+  assert by_base(1.0e200, 2.0) == 2.0e200
+  assert by_base(1.0e-200, 2.0) == 2.0e-200
+  assert by_base(1.0e-320, 0.0) == 0.0
+  assert by_base(1.0e-320, 1.0e-320) == 1.0
+  assert second(|x| Real.pow(x, Real.from_int(2)), 1.0e-200) == 2.0
+  assert second(|x| Real.pow(x, Real.from_int(2)), 1.0e200) == 2.0
+  assert second(|x| Real.pow(x, Real.from_int(2)), 1.0e-320) == 2.0
+  assert close(second(|x| Real.pow(x, Real.from_int(3)), 1.0e-308), 6.0e-308)
+}
+
+@test
+fn scaled_inputs() {
+  tiny = Real.pow(Dual(value: 1.0e-200, slope: 1.0e-250), Dual.constant(-1.0))
+  assert close(tiny.slope, -1.0e150)
+  large = Real.pow(Dual.constant(1.0e200), Dual(value: 2.0, slope: 1.0e-200))
+  assert close(large.slope, 4.60517018598809100653e202)
+  small = Real.pow(Dual.constant(1.0e-200), Dual(value: 2.0, slope: 1.0e200))
+  assert close(small.slope, -4.60517018598809106397e-198)
+  inverse = Real.pow(Dual.constant(1.0e308), Dual(value: -1.0, slope: 1.0e308))
+  assert close(inverse.slope, Real.log(1.0e308))
+  cubic = Real.pow(Dual(value: 1.0e-154, slope: 1.0e308), Dual.constant(3.0))
+  assert close(cubic.slope, 3.0)
+  flat = Real.pow(Dual(value: 1.0e-200, slope: 1.0e200), Dual.constant(0.0))
+  assert flat.slope == 0.0
+}
+
+@test
+fn powers_close_to_linear() {
+  # Differentiating x^y / x by the quotient rule would lose the small factor y - 1.
+  near_one = |x: Dual[Dual[Float]]| Real.pow(x, Real.from_float(1.0000000000000002))
+  assert close(second(near_one, 0.5), 4.440892098500626e-16)
+}
+
+@test
+fn multiply_the_seed_before_a_partial_overflows_or_underflows() {
+  root = Real.pow(Dual(value: 0.25, slope: 1.0e308), Dual.constant(0.5))
+  assert root.slope == 1.0e308
+}
+
+@test
+fn equal_small_factors_are_separated() {
+  result = Real.pow(Dual(value: 1.0e300, slope: 1.0e300), Dual.constant(1.0e-300))
+  assert close(result.slope, 1.0e-300)
+}
+
+@test
+fn a_subnormal_exponent_can_have_a_normal_contribution() {
+  x = Dual(value: 0.375, slope: 1.0e308)
+  assert close(Real.pow(x, Dual.constant(5.0e-324)).slope, 1.3175083889099908e-15)
+}
+
+@test
+fn a_negative_subnormal_raised_to_zero_or_one() {
+  assert by_base(-1.0e-320, 0.0) == 0.0
+  assert second(|x| Real.pow(x, Real.from_int(0)), -1.0e-320) == 0.0
+  assert second(|x| Real.pow(x, Real.from_int(1)), -1.0e-320) == 0.0
+}
+
+@test
+fn stationary_base_retains_its_second_derivative() {
+  t = Dual.variable(Dual.variable(0.0))
+  offset = t.mul(t)
+  huge = Real.pow(offset.add(Real.from_float(1.0e308)), Real.from_int(1))
+  tiny = Real.pow(offset.add(Real.from_float(1.0e-200)), Real.from_int(2))
+  assert huge.slope.slope == 2.0
+  assert close(tiny.slope.slope, 4.0e-200)
+}
+
+@test
+fn both_orders_of_differentiation_for_extreme_bases() {
+  [5.0e-324, 1.0e-310, 1.0e308].each(|x| {
+    xy = Real.pow(Dual.variable(Dual.constant(x)), Dual.constant(Dual.variable(1.0)))
+    yx = Real.pow(Dual.constant(Dual.variable(x)), Dual.variable(Dual.constant(1.0)))
+    assert close(xy.slope.slope, 1.0 + Real.log(x))
+    assert close(yx.slope.slope, 1.0 + Real.log(x))
+  })
+  tiny = Real.pow(Dual.constant(Dual.variable(5.0e-324)), Dual.variable(Dual.constant(2.0)))
+  assert Float.abs(tiny.slope.slope - 5.0e-324 * (1.0 + 2.0 * Real.log(5.0e-324))) <= 5.0e-324
+  x = Dual.variable(Dual.constant(1.0e154))
+  y = Dual.constant(Dual.variable(2.0000000000000004))
+  assert close(Real.pow(x, y).slope.slope, 7.101962086422782e156)
+}
+
+@test
+fn a_cube_with_only_its_second_derivative_in_range() {
+  [1.0e250, -1.0e250].each(|x| {
+    assert close(second(|t| Real.pow(t, Real.from_int(3)), x), 6.0 * x)
+  })
+}
+
+fn affine(x: Float, slope: Float) -> Dual[Dual[Float]] {
+  Dual(value: Dual(value: x, slope:), slope: Dual.constant(slope))
+}
+
+@test
+fn the_second_derivative_of_a_scaled_exponential() {
+  # d^2 exp(x + s*t) / dt^2 at t = 0 is s^2 * exp(x).
+  assert close(Real.exp(affine(710.0, 1.0e-250)).slope.slope, 2.2339947661617113e-192)
+  assert close(Real.exp(affine(-750.0, 1.0e305)).slope.slope, 1.9016849634750062e284)
+  assert close(Real.exp(affine(2190.0, 5.0e-324)).slope.slope, 3.1080262768281947e304)
+  assert close(Real.exp(affine(-2110.0, 1.0e308)).slope.slope, 4.351542045668772e-301)
+}
+
+@test
+fn the_second_derivative_of_a_scaled_logarithm() {
+  assert close(Real.log(affine(1.0e-200, 1.0e-305)).slope.slope, -1.0e-210)
+  assert close(Real.log(affine(1.0e-70, 1.0e-210)).slope.slope, -1.0e-280)
+}
+
+@test
+fn fractional_powers_of_negative_zero_use_the_right_hand_limit() {
+  assert by_base(-0.0, 1.0e-30) == 1.0 / 0.0
+  assert by_base(-0.0, 0.5) == 1.0 / 0.0
+}
+
+@test
+fn scaled_partials_of_extreme_powers() {
+  tiny = Real.pow(Dual(value: 1.0e-323, slope: 2.0e156), Dual.constant(1.98))
+  large = Real.pow(Dual.constant(1.0e306), Dual(value: -0.02, slope: 1.7e308))
+  assert close(tiny.slope, 1.1287910191036719e-160)
+  assert close(large.slope, 9.086278342769488e304)
+}
+
+@test
+fn a_rounded_exponent_can_change_a_scaled_derivative() {
+  # Subtracting one from y would round it to -4.25.
+  x = Dual(value: 1.0e100, slope: 1.0e200)
+  assert close(Real.pow(x, Dual.constant(-3.2500000000000004)).slope, -3.2499999999996678e-225)
+}
+
+@test
+fn exact_integer_powers_when_the_value_overflows_or_underflows() {
+  big = Real.pow(2.0, 400.0)
+  [-big, -1.0 / big, big, 1.0 / big].each(|x| {
+    square = x * x
+    assert by_base(x, 3.0) == 3.0 * square
+    assert second(|t| Real.pow(t, Real.from_int(3)), x) == 6.0 * x
+    inverse = Real.pow(Dual(value: x, slope: square), Dual.constant(-3.0))
+    assert inverse.slope == -3.0 / square
+  })
+  medium = Real.pow(2.0, 300.0)
+  [-medium, -1.0 / medium].each(|x| {
+    assert by_base(x, 4.0) == 4.0 * x * x * x
+  })
+}
+
+@test
+fn a_subnormal_exponent_at_the_smallest_base() {
+  tiny = 5.0e-324
+  [tiny, -tiny].each(|y| {
+    assert Real.pow(Dual(value: tiny, slope: tiny), Dual.constant(y)).slope == y
+    assert Float.is_nan(by_base(-tiny, y))
+    # Both powers round to one at this scale.
+    assert by_exponent(tiny, y) == Real.log(tiny)
+  })
+  assert by_base(-0.0, tiny) == 1.0 / 0.0
+}
+
+@test
+fn varying_a_zero_exponent_requires_a_positive_base() {
+  [-2.0, -0.0, 0.0].each(|x| {
+    xy = Real.pow(Dual.variable(Dual.constant(x)), Dual.constant(Dual.variable(0.0)))
+    yx = Real.pow(Dual.constant(Dual.variable(x)), Dual.variable(Dual.constant(0.0)))
+    assert Float.is_nan(xy.slope.slope)
+    assert Float.is_nan(yx.slope.slope)
+  })
+}
+
+@test
+fn varying_a_positive_exponent_at_zero() {
+  [0.0, -0.0].each(|x| {
+    assert Float.is_nan(second(|y| Real.pow(Real.from_float(x), y), 0.5))
+    [1.0, 1.5, 2.0].each(|y| {
+      assert second(|t| Real.pow(Real.from_float(x), t), y) == 0.0
+    })
+    assert second(|t| Real.pow(Real.from_float(x), t.mul(t).add(Real.from_float(1.5))), 0.0) == 0.0
+  })
+}
+
+@test
+fn a_stationary_exponent_is_not_always_constant() {
+  t = Dual.variable(Dual.variable(0.0))
+  square = t.mul(t)
+  base: Dual[Dual[Float]] = Real.from_int(-2)
+  assert Float.is_nan(Real.pow(base, square.add(Real.from_int(3))).slope.slope)
+  assert Float.is_nan(Real.pow(base, square).slope.slope)
+  assert Float.is_nan(Real.pow(Real.from_int(0), square).slope.slope)
+  # Two derivative levels cannot distinguish t^4 at zero from a constant.
+  fourth = square.mul(square)
+  assert Real.pow(base, fourth.add(Real.from_int(3))).slope.slope == 0.0
+}
+
+fn directions(x: Float, a: Float, b: Float, ab: Float) -> Dual[Dual[Float]] {
+  Dual(value: Dual(value: x, slope: a), slope: Dual(value: b, slope: ab))
+}
+
+@test
+fn reciprocal_with_two_small_seeds() {
+  # 2*s*s / x^3 is finite even though neither s*s nor x^3 is representable.
+  [1.0e-200, -1.0e-200].each(|x| {
+    inverse = Real.pow(affine(x, 1.0e-300), Real.from_int(-1))
+    assert close(inverse.slope.slope, if x < 0.0 { -2.0 } else { 2.0 })
+  })
+}
+
+@test
+fn large_curvature_at_a_stationary_base() {
+  [-0.5, -1.0e-100, 0.5, 1.0e-100].each(|x| {
+    square = Real.pow(directions(x, 0.0, 0.0, 1.0e308), Real.from_int(2))
+    assert square.slope.value == 0.0
+    assert close(square.slope.slope, (2.0 * x) * 1.0e308)
+  })
+}
+
+@test
+fn large_curvature_at_a_stationary_exponent() {
+  p = Real.pow(Real.from_int(2), directions(1.0, 0.0, 0.0, 1.0e308))
+  assert close(p.slope.slope, (2.0 * Real.log(2.0)) * 1.0e308)
+}
+
+@test
+fn stationary_identity_at_both_ends_of_the_range() {
+  [1.0e200, 1.0e-200, -1.0e200, -1.0e-200].each(|x| {
+    a = directions(x, 0.0, 0.0, 2.0 * x)
+    assert Real.pow(a, Real.from_int(1)) == a
+  })
+}
+
+@test
+fn both_exponent_derivatives_use_the_whole_power() {
+  # s^2 * log(x)^2 * x^y, evaluated with 180 decimal digits.
+  tiny = Real.pow(Real.from_float(1.0e-300), affine(-1.0, 1.0e-300))
+  huge = Real.pow(Real.from_float(1.0e300), affine(-1.0, 1.0e300))
+  linear = Real.pow(Real.from_float(1.0e308), affine(1.0, 1.0e-300))
+  near = Real.pow(Real.from_float(1.0e308), affine(0.9999999999999999, 1.0e-300))
+  assert close(tiny.slope.slope, 4.771708299430558e-295)
+  assert close(huge.slope.slope, 4.771708299430558e305)
+  assert close(linear.slope.slope, 5.029592623524228e-287)
+  assert close(near.slope.slope, 5.029592623523832e-287)
+}
+
+@test
+fn constant_and_identity_powers_do_not_need_a_logarithmic_derivative() {
+  a = affine(0.5, 1.0e308)
+  assert Real.pow(a, Real.from_int(0)) == Real.from_int(1)
+  assert Real.pow(a, Real.from_int(1)) == a
+}
+
+@test
+fn both_orders_with_a_large_base_seed() {
+  x = directions(0.5, 1.0e308, 0.0, 0.0)
+  y = directions(1.0, 0.0, 1.0, 0.0)
+  reverse_x = directions(0.5, 0.0, 1.0e308, 0.0)
+  reverse_y = directions(1.0, 1.0, 0.0, 0.0)
+  expected = (1.0 + Real.log(0.5)) * 1.0e308
+  assert close(Real.pow(x, y).slope.slope, expected)
+  assert close(Real.pow(reverse_x, reverse_y).slope.slope, expected)
+  assert close(Real.pow(affine(0.5, 1.0e308), affine(1.0, 1.0)).slope.slope, 2.0 * expected)
+}
+
+@test
+fn fixed_integer_powers_at_signed_zero_with_large_seeds() {
+  [0.0, -0.0].each(|x| {
+    [2, 3, 4].each(|n| {
+      p = Real.pow(Dual(value: x, slope: 1.0e308), Real.from_int(n))
+      assert p.slope == 0.0
+    })
+    square = Real.pow(directions(x, 1.0e308, 1.0e-308, 0.0), Real.from_int(2))
+    assert close(square.slope.slope, 2.0)
+  })
+}
+
+@test
+fn varying_the_exponent_at_a_quadratic_zero() {
+  # For t != 0 the function is t^2 * exp(2*t*log(abs(t))). Its second derivative at 0 is 2.
+  t = Dual.variable(Dual.variable(0.0))
+  square = t.mul(t)
+  p = Real.pow(square, t.add(Real.from_int(1)))
+  assert p == square
+  assert Real.pow(square, square.add(Real.from_int(1))) == square
+}
+
+@test
+fn exponential_with_two_different_seeds() {
+  a = directions(-700.0, 1.0e-300, 1.0e300, 0.0)
+  b = directions(-700.0, 1.0e300, 1.0e-300, 0.0)
+  assert close(Real.exp(a).slope.slope, 9.859676543759772e-305)
+  assert close(Real.exp(b).slope.slope, 9.859676543759772e-305)
+  assert Real.exp(Dual.constant(Dual.constant(2305.0))).slope == Dual.constant(0.0)
+}
+
+@test
+fn logarithm_with_two_different_seeds() {
+  [1.0e-300, 1.0e140].each(|s| {
+    u = if s < 1.0 { 1.0e140 } else { 1.0e-300 }
+    result = Real.log(directions(1.0e-200, s, u, 0.0))
+    assert close(result.slope.slope, -1.0e240)
+  })
+  a = directions(1.0e200, 1.0e-140, 1.0e300, 0.0)
+  b = directions(1.0e200, 1.0e300, 1.0e-140, 0.0)
+  assert close(Real.log(a).slope.slope, -1.0e-240)
+  assert close(Real.log(b).slope.slope, -1.0e-240)
+}
+
+@test
+fn cancelling_logarithmic_derivatives() {
+  # At x=m-2t, y=-m+t, the 1/m terms in (y log(x))'' cancel exactly.
+  # The remaining derivative is m^(-m) * (log(m)+2)^2, even at the smallest m.
+  [5.0e-324, 1.0e-310, 1.0e-150].each(|m| {
+    p = Real.pow(affine(m, -2.0), affine(-m, 1.0))
+    d = Real.log(m) + 2.0
+    assert close(p.slope.slope, d * d)
+  })
+}
+
+@test
+fn exponential_combines_input_curvature_before_overflow() {
+  # exp(x) * (a*b + c) can be finite even when exp(x) * a*b is not.
+  a = -8.98846567431158e307
+  c = 1.7976931348623157e308
+  first = Real.exp(directions(0.0, a, 3.25, c))
+  reverse = Real.exp(directions(0.0, 3.25, a, c))
+  assert close(first.slope.slope, -1.1235582092889476e308)
+  assert reverse.slope.slope == first.slope.slope
+  assert close(Real.exp(directions(710.0, 0.5, -1.0, 1.0)).slope.slope, 1.1169973830808555e308)
+  assert Real.exp(directions(2050.0, 3.25, -1.0, 3.25)).slope.slope == 0.0
+}
+
+@test
+fn a_large_mixed_partial_can_have_a_finite_product() {
+  y = -0.49999999999999994
+  s = -1.7976931348623157e308
+  p = Real.pow(directions(1.5, 0.0, s, 0.0), directions(y, 2.0, 0.0, 0.0))
+  q = Real.pow(directions(1.5, s, 0.0, 0.0), directions(y, 0.0, 2.0, 0.0))
+  assert close(p.slope.slope, -1.5603164900759555e308)
+  assert close(q.slope.slope, -1.5603164900759555e308)
+}
+
+@test
+fn the_identity_keeps_subnormal_curvature_at_large_bases() {
+  # The values straddle 2^969 where separating value and slope changes path.
+  tiny = 5.0e-324
+  maximum = 1.7976931348623157e308
+  [tiny, 4.989600773836799e291, 4.9896007738368e291, 4.989600773836801e291, maximum].each(|m| {
+    [m, -m].each(|x| {
+      a = directions(x, tiny, maximum, tiny)
+      assert Real.pow(a, Real.from_int(1)) == a
+    })
+  })
+}
+
+# All inputs and results below are normal or zero. The separate terms of the
+# mixed derivative can exceed the largest Float even without close cancellation.
+fn large_steps() -> (Float, Float) {
+  (3.0 * Real.pow(2.0, 510.0), Real.pow(2.0, 1020.0))
+}
+
+fn check_square(x: Float, a: Float, b: Float, c: Float, expected: Float) {
+  z = directions(x, a, b, c)
+  w = directions(x, b, a, c)
+  assert z.mul(z).slope.slope == expected
+  assert Real.pow(z, Real.from_int(2)) == z.mul(z)
+  assert Real.pow(w, Real.from_int(2)) == w.mul(w)
+  assert w.mul(w).slope.slope == expected
+}
+
+@test
+fn square_combines_the_curvature_and_the_product_before_rescaling() {
+  (a, h) = large_steps()
+  # 2 * (-4h + 9h) = 10h, but 18h overflows.
+  check_square(1.0, a, a, -4.0 * h, 10.0 * h)
+}
+
+@test
+fn square_with_large_bases_of_either_sign() {
+  (a, h) = large_steps()
+  x = Real.pow(2.0, 256.0)
+  c = Real.pow(2.0, 766.0)
+  check_square(-x, -a, -a, c, 10.0 * h)
+  check_square(x, a, a, -c, 10.0 * h)
+}
+
+@test
+fn square_with_different_seeds_and_negative_mixed_derivative() {
+  h = Real.pow(2.0, 1020.0)
+  check_square(-1.0, 2.0, -6.0 * h, -6.0 * h, -12.0 * h)
+  check_square(1.0, 2.0, -6.0 * h, 6.0 * h, -12.0 * h)
+}
+
+@test
+fn square_with_opposite_seeds() {
+  (a, h) = large_steps()
+  check_square(1.0, -a, a, 4.0 * h, -10.0 * h)
+}
+
+@test
+fn square_with_exactly_cancelling_curvature() {
+  (a, h) = large_steps()
+  check_square(1.0, a, a, -9.0 * h, 0.0)
+}
+
+@test
+fn power_combines_base_curvature_and_exponent_change_in_both_orders() {
+  (a, h) = large_steps()
+  x = directions(1.0, a, 2.0, -8.0 * h)
+  y = directions(1.0, 0.0, 2.0 * a, 0.0)
+  reverse_x = directions(1.0, 2.0, a, -8.0 * h)
+  reverse_y = directions(1.0, 2.0 * a, 0.0, 0.0)
+  # At x = y = 1 only the x and xy partials contribute: -8h + 2*a*a.
+  assert Real.pow(x, y).slope.slope == 10.0 * h
+  assert Real.pow(reverse_x, reverse_y).slope.slope == 10.0 * h
+}
+
+@test
+fn exponential_with_large_curvature_and_a_negative_sum() {
+  (a, h) = large_steps()
+  x = directions(1.0, a, a, -13.0 * h)
+  assert close(Real.exp(x).slope.slope, -4.0 * Real.exp(1.0) * h)
+}
+
+@test
+fn exponential_with_two_overflowing_terms_and_a_positive_sum() {
+  (a, h) = large_steps()
+  x = directions(2.0, a, a, -8.0 * h)
+  assert close(Real.exp(x).slope.slope, Real.exp(2.0) * h)
+}
+
+@test
+fn logarithm_with_large_curvature_and_a_negative_sum() {
+  (a, h) = large_steps()
+  x = directions(0.25, a * 0.5, a * 0.5, 7.0 * h)
+  assert Real.log(x).slope.slope == -8.0 * h
+}
+
+@test
+fn logarithm_with_two_overflowing_terms_and_a_positive_sum() {
+  (a, h) = large_steps()
+  x = directions(0.25, a * 0.5, a * 0.5, 10.0 * h)
+  assert Real.log(x).slope.slope == 4.0 * h
+}

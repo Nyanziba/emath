@@ -12,7 +12,7 @@ C++ の Eigen の代わりに使える、汎用の数学ライブラリを作り
 
 | リポジトリ | 置くもの |
 |---|---|
-| `x/math`（Nyanziba/x） | 平方根、三角関数、今後の `exp`・`log`、trait `Num`・`Real` |
+| `x/math`（Nyanziba/x） | 平方根，三角関数，`exp`・`log`・`pow`，trait `Num`・`Real` |
 | `emath`（ここ） | 行列と分解、疎行列、回転と剛体変換、自動微分 |
 | `emela-factor-graph` | 変数、因子、非線形最小二乗、走りながらの推定 |
 | `emela-robotics`（別に作る） | 経路生成、制御器、点群の位置合わせ、SLAM |
@@ -178,6 +178,8 @@ trait を通すことの速さは、3×3 の行列の積で確かめました（
 ### 5.3 `autodiff`
 
 値と微分を一緒に運ぶ数 `Dual[T]` を、Pome `autodiff` に置きます。`Dual[T: Real]` は `Real` を満たします。`T: Real` で書いた残差の関数に `Dual` を入れると、ヤコビアンが求まります。手で書いたヤコビアンの試験にも使います。`Dual[Dual[Float]]` で 2 階の微分も求まります。`Dual.jacobian` は、数の並びから並びへの関数のヤコビアンを返します。
+
+`Real.exp`，`Real.log`，`Real.pow` は `Dual[Float]` で 1 階，`Dual[Dual[Float]]` で 2 階の微分を求めます．底が 0 や負の数のときの扱いと，丸めや階数の制約は [autodiff/README.md](autodiff/README.md) にあります．
 
 ## 6. `sparse`
 
