@@ -7,7 +7,7 @@
 | Pome | 中身 | 状態 |
 |---|---|---|
 | `linalg` | ベクトル、行列、分解（LU、Cholesky、LDLT、QR、固有値、特異値） | 作成中 |
-| `autodiff` | 微分を運ぶ数 | 作成中 |
+| [`autodiff`](autodiff/README.md) | 値と微分を一緒に求める数 `Dual` | 作成中 |
 | `lie` | 平面の回転 `So2` と姿勢 `Se2`、空間の回転 `So3` と姿勢 `Se3` | 作成中 |
 | [`sparse`](sparse/README.md) | 対称な疎行列と、その連立方程式。少しずつ増えるものも解ける | 作成中 |
 
