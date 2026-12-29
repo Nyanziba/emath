@@ -282,6 +282,7 @@ fn reduce_some[T: Real](
 fn triangle[T: Num](columns: Array[T], size: Int, pivots: Array[T]) -> Array[T] {
   n = Array.size(pivots)
   zero: T = Num.zero()
+  Kernel.check_product("Householder.triangle", n, n)
   Kernel.tabulate(n * n, |p| {
     i = p / n
     j = p % n
@@ -309,6 +310,7 @@ pub fn complement[T: Real](columns: List[Array[T]], size: Int) -> List[Array[T]]
 pub fn columns_of[T: Real](reflections: List[Reflection[T]], count: Int, size: Int) -> Array[T] {
   zero: T = Num.zero()
   one: T = Num.one()
+  Kernel.check_product("Householder.columns_of", count, size)
   start = Kernel.tabulate(count * size, |p| if p / size == p % size { one } else { zero })
   if count <= SMALL {
     loop go(left: reflections.reverse(), k: reflections.length() - 1, columns: start) {
