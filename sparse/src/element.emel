@@ -18,5 +18,5 @@ pub type Element(tiles: List[Mat3[Float]], vectors: List[Vec3[Float]])
 ## The number of tiles that hold `dimension` numbers. What is over is to be filled up, with the
 ## identity in the matrix and 0 in the vector.
 pub fn tiles_for(dimension: Int) -> Int {
-  (dimension + 2) / 3
+  dimension / 3 + if dimension % 3 > 0 { 1 } else { 0 }
 }
