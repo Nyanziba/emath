@@ -127,14 +127,50 @@ fn zero_base() {
   assert by_base(0.0, 0.0) == 0.0
   assert by_base(0.0, 0.5) == 1.0 / 0.0
   assert by_base(0.0, 1.0) == 1.0
+  assert by_base(0.0, 1.5) == 0.0
   assert by_base(0.0, 2.0) == 0.0
   assert by_base(0.0, -1.0) == -1.0 / 0.0
+  assert by_base(0.0, -2.0) == -1.0 / 0.0
+  assert Float.is_nan(Real.pow(Dual.variable(0.0), Dual.variable(-1.0)).slope)
   assert second(|x| Real.pow(x, Real.from_int(2)), 0.0) == 2.0
   assert Float.is_nan(by_exponent(0.0, 0.0))
   # As for sqrt, a zero seed times an infinite derivative gives NaN.
   assert Float.is_nan(by_exponent(0.0, 0.5))
   assert by_exponent(0.0, 1.0) == 0.0
   assert by_exponent(0.0, 2.0) == 0.0
+}
+
+@test
+fn nonfinite_inputs_to_power() {
+  infinity = 1.0 / 0.0
+  assert by_base(infinity, 1.0) == 1.0
+  assert Real.pow(Dual.variable(infinity), Dual.variable(1.0)).slope == infinity
+  # log(x) * x^(-1) is an indeterminate product at infinity.
+  assert Float.is_nan(by_exponent(infinity, -1.0))
+  assert Real.pow(Dual.variable(2.0), Dual.constant(infinity)).slope == infinity
+  assert Float.is_nan(Real.pow(Dual(value: 2.0, slope: infinity), Dual.constant(0.0)).slope)
+  assert Real.pow(Dual.constant(0.5), Dual(value: 1.0, slope: infinity)).slope == -infinity
+}
+
+@test
+fn both_partials_contribute_across_a_scale_boundary() {
+  # At (2, 1), d(x^y) = dx + 2 log(2) dy. The terms straddle 2^128.
+  s = Real.pow(2.0, 128.0)
+  x = Dual(value: 2.0, slope: s)
+  y = Dual(value: 1.0, slope: s / 4.0)
+  assert close(Real.pow(x, y).slope / s, 1.0 + Real.log(2.0) / 2.0)
+}
+
+@test
+fn outside_the_range_of_values_and_slopes() {
+  infinity = 1.0 / 0.0
+  assert Real.exp(Dual.variable(2305.0)).slope == infinity
+  assert Real.exp(Dual.variable(-2305.0)).slope == 0.0
+  assert by_base(2.0, -16384.0) == 0.0
+  assert Real.pow(Dual.constant(2.0), Dual.constant(16384.0)).slope == 0.0
+  # 2^1028 overflows, but the slope is exactly 1028 * 2^(1027 - 1023).
+  x = Dual(value: 2.0, slope: Real.pow(2.0, -1023.0))
+  assert Real.pow(x, Dual.constant(1028.0)).slope == 16448.0
 }
 
 @test
@@ -337,6 +373,15 @@ fn a_stationary_exponent_is_not_always_constant() {
 
 fn directions(x: Float, a: Float, b: Float, ab: Float) -> Dual[Dual[Float]] {
   Dual(value: Dual(value: x, slope: a), slope: Dual(value: b, slope: ab))
+}
+
+@test
+fn fourth_power_of_a_subnormal_base() {
+  # x = 2^-1024, s = 2^1023. The second derivative of (x + st)^4 at 0
+  # is 12 (xs)^2 = 3, though even x^2 rounds to zero.
+  x = Real.pow(2.0, -1024.0)
+  s = Real.pow(2.0, 1023.0)
+  assert Real.pow(directions(x, s, s, 0.0), Real.from_int(4)).slope.slope == 3.0
 }
 
 @test

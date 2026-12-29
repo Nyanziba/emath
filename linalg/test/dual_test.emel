@@ -44,6 +44,18 @@ fn found[T](factors: Option[T]) -> T {
   }
 }
 
+@test
+fn a_bad_derivative_does_not_reach_an_independent_column_of_q() {
+  # The first column of Q is determined before the second reflection.
+  # A NaN in the value spreads to all of Q, even through a zero product.
+  nan = 0.0 / 0.0
+  bad = Matrix.from_rows([[1.0, 0.0], [0.0, nan]])
+  assert Qr.factor(bad).orthogonal().get(0, 0).map(Float.is_nan) == Some(True)
+  q = Qr.factor(moving(Matrix.identity(2), bad)).orthogonal()
+  assert q.get(0, 0).map(|x| x.slope) == Some(0.0)
+  assert q.get(1, 1).map(|x| Float.is_nan(x.slope)) == Some(True)
+}
+
 # Symmetric and positive definite.
 fn full() -> Matrix[Float] {
   Matrix.from_rows([[4.0, 1.0, 0.5], [1.0, 3.0, -1.0], [0.5, -1.0, 5.0]])

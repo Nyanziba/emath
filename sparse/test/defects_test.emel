@@ -1,14 +1,19 @@
+import Cholesky
 import Element.{Element}
 import Elimination
 import Elimination.{Factored, Stuck}
+import Flat
 import Growing
 import Linalg.Mat3
 import Linalg.Mat3.{Mat3}
 import Linalg.Vec3
+import Linalg.Vector
 import Std.Cause
 import Std.Exit
 import Std.Exit.{Failure, Success}
 import Structure
+import Symmetric
+import Table
 
 # The message of the defect in `f`, or nothing.
 fn defect[A](f: fn() -> A fails {} uses {}) -> String {
@@ -48,8 +53,45 @@ fn refuses_what_a_growing_system_does_not_have() {
   s = Growing.empty().with_unknowns([1])
   assert defect(|| s.with_elements([([1], element(1, 1))]))
     == "defect: Growing.with_elements was given an unknown that is not among the 1"
+  assert defect(|| s.with_elements([([0, -1], element(3, 2))]))
+    == "defect: Growing.with_elements was given an unknown that is not among the 1"
   assert defect(|| s.with_elements([([0], element(1, 1))]).inverse_blocks([0]))
     == "defect: Growing.inverse_blocks: the system is not solved yet"
+}
+
+@test
+fn checks_each_coordinate_before_reflecting_a_triplet() {
+  [(-1, 0), (0, -1), (2, 0), (0, 2)].each(|(i, j)| {
+    assert defect(|| Symmetric.from_triplets(2, [(i, j, 1.0)]))
+      == "defect: Symmetric.from_triplets was given (#{i}, #{j}) for a matrix of size 2"
+  })
+}
+
+@test
+fn a_padded_matrix_still_requires_the_original_vector_size() {
+  a = Symmetric.from_triplets(2, [(0, 0, 1.0), (1, 1, 1.0)])
+  c = Cholesky.factor(a) match {
+    Some(c) -> c
+    None    -> panic("the identity is positive definite")
+  }
+  [1, 3].each(|n| {
+    b = Vector.zeros(n)
+    assert defect(|| a.mul_vec(b))
+      == "defect: Symmetric.mul_vec was given a vector of #{n} for a matrix of size 2"
+    assert defect(|| c.solve(b))
+      == "defect: Cholesky.solve was given a vector of #{n} for a matrix of size 2"
+  })
+}
+
+@test
+fn a_table_fills_the_last_leaf_but_no_further() {
+  assert defect(|| Flat.at(Flat.repeat(0, 127), 127)) == "defect: Flat was given the position 127"
+  first = Table.repeat(0, 127)
+  assert Table.at(first, 127) == 0
+  assert defect(|| Table.at(first, 128)) == "defect: Table was given the position 128"
+  full = Table.grown(first, 128, 0)
+  assert defect(|| Table.at(full, 128)) == "defect: Table was given the position 128"
+  assert Table.at(Table.grown(full, 129, 0), 128) == 0
 }
 
 @test

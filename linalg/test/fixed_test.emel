@@ -2,6 +2,7 @@ import Vec2.{Vec2}
 import Vec3.{Vec3}
 import Mat2.{Mat2}
 import Mat3.{Mat3}
+import Math.Numeric.{Real}
 import Vec2
 import Vec3
 import Mat2
@@ -46,6 +47,15 @@ fn vectors_of_three_components() {
 }
 
 @test
+fn cross_and_outer_products_of_different_vectors() {
+  a = Vec3(x: 2, y: -3, z: 4)
+  b = Vec3(x: 5, y: 7, z: -6)
+  assert a.cross(b) == Vec3(x: -10, y: 32, z: 29)
+  assert Mat3.outer(a, b) == Mat3.from_rows(b.scale(2), b.scale(-3), b.scale(4))
+  assert Mat3.outer(a, b).trace() == a.dot(b)
+}
+
+@test
 fn vectors_of_integers() {
   a = Vec2(x: 3, y: 4)
   assert a.dot(a) == 25
@@ -63,6 +73,48 @@ fn matrices_of_two_rows() {
   assert A2.inverse() == Some(Mat2(m00: -2.0, m01: 1.0, m10: 1.5, m11: -0.5))
   singular = Mat2(m00: 1.0, m01: 2.0, m10: 2.0, m11: 4.0)
   assert singular.inverse() == None
+}
+
+@test
+fn arithmetic_of_matrices_of_two_rows() {
+  m = Mat2.outer(Vec2(x: 2.0, y: -3.0), Vec2(x: 5.0, y: 7.0))
+  assert m == Mat2(m00: 10.0, m01: 14.0, m10: -15.0, m11: -21.0)
+  assert A2.add(m) == Mat2(m00: 11.0, m01: 16.0, m10: -12.0, m11: -17.0)
+  assert A2.sub(m) == Mat2(m00: -9.0, m01: -12.0, m10: 18.0, m11: 25.0)
+  assert A2.scale(-3.0) == Mat2(m00: -3.0, m01: -6.0, m10: -9.0, m11: -12.0)
+}
+
+@test
+fn inverts_every_entry_of_a_scaled_matrix() {
+  # The determinants are powers of two, so the products with the inverses
+  # are exact even when the determinant itself overflows or underflows.
+  a = Mat3.from_rows(
+    Vec3(x: 1.0, y: 1.0, z: 1.0),
+    Vec3(x: 1.0, y: -1.0, z: 3.0),
+    Vec3(x: 1.0, y: -4.0, z: -2.0),
+  )
+  assert a.determinant() == 16.0
+  [1.0, Real.pow(2.0, 600.0), Real.pow(2.0, -600.0)].each(|s| {
+    two = A2.scale(s)
+    three = a.scale(s)
+    assert two.inverse().map(|m| m.mul(two)) == Some(Mat2.identity())
+    assert three.inverse().map(|m| m.mul(three)) == Some(Mat3.identity())
+  })
+}
+
+@test
+fn determinant_with_a_large_off_diagonal_entry() {
+  # Subtracting the last row from the second leaves (0, 1, 0).
+  # The large entry multiplies a zero cofactor in the first row.
+  m = Mat3.from_rows(
+    Vec3(x: 3.0, y: Real.pow(2.0, 54.0), z: 0.0),
+    Vec3(x: 1.0, y: 1.0, z: 1.0),
+    Vec3(x: 1.0, y: 0.0, z: 1.0),
+  )
+  assert m.determinant() == 3.0
+  [1.0, Real.pow(2.0, 256.0)].each(|s| {
+    assert m.scale(s).inverse().map(|i| i.m00) == Some(1.0 / (3.0 * s))
+  })
 }
 
 @test

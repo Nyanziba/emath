@@ -50,6 +50,8 @@ fn functions() {
 fn atan2_by_each_argument() {
   assert Dual.derivative(|y| Real.atan2(y, Dual.constant(1.0)), 2.0) == 0.2
   assert Dual.derivative(|x| Real.atan2(Dual.constant(2.0), x), 1.0) == -0.4
+  # At (4, -3) the velocity (3, 4) is a rotation of one radian per unit time.
+  assert Real.atan2(Dual(value: -3.0, slope: 4.0), Dual(value: 4.0, slope: 3.0)).slope == 1.0
   # The derivative does not jump where the value does.
   assert Dual.derivative(|y| Real.atan2(y, Dual.constant(-1.0)), 0.0) == -1.0
 }

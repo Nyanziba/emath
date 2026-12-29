@@ -110,6 +110,8 @@ fn every_block_agrees_with_the_entries_of_the_matrix() {
 
 @test
 fn empty_matrices() {
+  empty: Matrix[Int] = Matrix.from_rows([])
+  assert empty.size() == (0, 0)
   a: Matrix[Int] = Matrix.zeros(2, 0)
   assert a.transpose().size() == (0, 2)
   assert a.mul(a.transpose()).to_rows() == [[0, 0], [0, 0]]
