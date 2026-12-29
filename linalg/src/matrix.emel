@@ -32,12 +32,15 @@ pub fn from_rows[T](rows: List[List[T]]) -> Matrix[T] {
       panic("Matrix.from_rows was given rows of the sizes #{columns} and #{row.length()}")
     },
   )
-  Matrix(rows: rows.length(), columns:, values: Array.from_list(rows.flat_map(|row| row)))
+  count = rows.length()
+  check_size("Matrix.from_rows", count, columns)
+  Matrix(rows: count, columns:, values: Array.from_list(rows.flat_map(|row| row)))
 }
 
 ## The matrix whose elements, row after row, are `values`. A defect if a size is negative or `values`
 ## does not have `rows * columns` elements.
 pub fn from_array[T](rows: Int, columns: Int, values: Array[T]) -> Matrix[T] {
+  Kernel.check_product("Matrix.from_array", rows, columns)
   if rows < 0 || columns < 0 || Array.size(values) != rows * columns {
     panic("Matrix.from_array was given #{rows} by #{columns} and #{Array.size(values)} elements")
   }
@@ -77,6 +80,7 @@ fn check_size(name: String, rows: Int, columns: Int) -> () {
   if rows < 0 || columns < 0 {
     panic("#{name} was given the size #{rows} by #{columns}")
   }
+  Kernel.check_product(name, rows, columns)
 }
 
 ## The matrix whose elements are all 0.
@@ -165,8 +169,13 @@ pub fn hstack[T](a: Matrix[T], b: Matrix[T]) -> Matrix[T] {
   if a.rows != b.rows {
     mismatch(a, b, "Matrix.hstack")
   }
+  if a.columns > 2147483647 - b.columns {
+    panic("Matrix.hstack column count exceeds Int")
+  }
+  columns = a.columns + b.columns
+  check_size("Matrix.hstack", a.rows, columns)
   parts = List.range(0, a.rows).flat_map(|i| [row_values(a, i), row_values(b, i)])
-  Matrix(rows: a.rows, columns: a.columns + b.columns, values: Array.concat(parts))
+  Matrix(rows: a.rows, columns:, values: Array.concat(parts))
 }
 
 ## `a` with `b` below it. A defect if they do not have as many columns.
@@ -174,7 +183,12 @@ pub fn vstack[T](a: Matrix[T], b: Matrix[T]) -> Matrix[T] {
   if a.columns != b.columns {
     mismatch(a, b, "Matrix.vstack")
   }
-  Matrix(rows: a.rows + b.rows, columns: a.columns, values: Array.append(a.values, b.values))
+  if a.rows > 2147483647 - b.rows {
+    panic("Matrix.vstack row count exceeds Int")
+  }
+  rows = a.rows + b.rows
+  check_size("Matrix.vstack", rows, a.columns)
+  Matrix(rows:, columns: a.columns, values: Array.append(a.values, b.values))
 }
 
 ## The matrix whose elements are `f` of those of `m`.
@@ -274,6 +288,7 @@ pub fn mul[T: Num](a: Matrix[T], b: Matrix[T]) -> Matrix[T] {
   if a.columns != b.rows {
     mismatch(a, b, "Matrix.mul")
   }
+  check_size("Matrix.mul", a.rows, b.columns)
   Matrix(rows: a.rows, columns: b.columns, values: product(a, b))
 }
 

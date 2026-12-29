@@ -1,0 +1,8 @@
+import Element
+
+@test
+fn tiles_near_the_int_limit() {
+  assert Element.tiles_for(2147483645) == 715827882
+  assert Element.tiles_for(2147483646) == 715827882
+  assert Element.tiles_for(2147483647) == 715827883
+}

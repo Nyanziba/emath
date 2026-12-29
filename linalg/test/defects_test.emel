@@ -99,3 +99,20 @@ fn matrices_refuse_elements_that_do_not_fill_them() {
     == "defect: Matrix.tabulate was given the size -1 by 2"
   assert defect(|| Vector.tabulate(-1, |i| i)) == "defect: Vector.tabulate was given the size -1"
 }
+
+@test
+fn matrix_sizes_near_the_int_limit() {
+  empty = Array.repeat(0, 0)
+  size = "cannot fit 65536 by 65536 elements in an Int"
+  assert defect(|| Matrix.from_array(65536, 65536, empty)) == "defect: Matrix.from_array #{size}"
+  assert defect(|| Matrix.tabulate(65536, 65536, |i, j| i + j)) == "defect: Matrix.tabulate #{size}"
+  assert defect(|| Matrix.zeros(65536, 65536).add(unit())) == "defect: Matrix.zeros #{size}"
+  assert defect(|| Matrix.identity(65536).add(unit())) == "defect: Matrix.identity #{size}"
+  a = Matrix.from_array(65536, 0, empty)
+  b = Matrix.from_array(0, 65536, empty)
+  assert defect(|| a.mul(b)) == "defect: Matrix.mul #{size}"
+  wide = Matrix.from_array(0, 2147483647, empty)
+  tall = Matrix.from_array(2147483647, 0, empty)
+  assert defect(|| wide.hstack(b)) == "defect: Matrix.hstack column count exceeds Int"
+  assert defect(|| tall.vstack(a)) == "defect: Matrix.vstack row count exceeds Int"
+}

@@ -11,6 +11,13 @@ import Math.Numeric.{Num, Real}
 import Std.Array
 import Std.Array.{Array}
 
+# 積を計算する前に，配列の要素数が Int に収まるかを調べる．
+pub fn check_product(name: String, rows: Int, columns: Int) -> () {
+  if rows > 0 && columns > 2147483647 / rows {
+    panic("#{name} cannot fit #{rows} by #{columns} elements in an Int")
+  }
+}
+
 ## An element that is known to be there.
 pub fn at[T](values: Array[T], index: Int) -> T {
   Array.get(values, index) match {
@@ -27,6 +34,7 @@ pub fn tabulate[T](size: Int, f: fn(Int) -> T fails {} uses {}) -> Array[T] {
 ## The symmetric matrix of `n` rows, row after row, that has the elements of `values` on the diagonal
 ## and below it. The elements above the diagonal are not read.
 pub fn mirrored[T](values: Array[T], n: Int) -> Array[T] {
+  check_product("Kernel.mirrored", n, n)
   tabulate(n * n, |p| {
     i = p / n
     j = p % n
