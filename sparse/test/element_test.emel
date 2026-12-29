@@ -1,0 +1,14 @@
+import Element
+
+@test
+fn tiles_for_rounds_up_to_whole_tiles() {
+  assert List.range(0, 8).map(Element.tiles_for) == [0, 1, 1, 1, 2, 2, 2, 3]
+}
+
+@test
+fn the_last_tile_is_the_only_one_that_can_have_room_left() {
+  List.range(1, 257).each(|n| {
+    capacity = 3 * Element.tiles_for(n)
+    assert capacity >= n && capacity - n < 3
+  })
+}
