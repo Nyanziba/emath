@@ -5,6 +5,7 @@ import Ldlt
 import Matrix
 import PivotedQr
 import Qr
+import Scaling
 import Std.Array
 import Svd
 import SymmetricEigen
@@ -179,6 +180,45 @@ fn the_diagonal_of_pivoted_qr_falls() {
 }
 
 @test
+fn pivoting_uses_the_remaining_lengths_of_the_right_columns() {
+  # The first column is longest. After removing its direction, the third
+  # column is twice as long as the second.
+  a = Matrix.from_rows([[8.0, 4.0, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]])
+  assert PivotedQr.factor(a).order() == [0, 2, 1]
+  # Subtracting 1 from the rounded square of the third length leaves 2^-52,
+  # larger than (1.3e-8)^2. Measuring what remains gives only (1.1e-8)^2.
+  b = Matrix.from_rows(
+    [
+      [2.0, 0.0, 1.0, 0.0],
+      [0.0, 1.0e-9, 0.0, 0.0],
+      [0.0, 0.0, 1.1e-8, 0.0],
+      [0.0, 0.0, 0.0, 1.3e-8],
+    ],
+  )
+  assert PivotedQr.factor(b).order() == [0, 3, 2, 1]
+}
+
+@test
+fn pivoted_qr_solves_an_upper_triangle_exactly() {
+  # No change of basis is needed, and both divisions are by powers of two.
+  a = Matrix.from_rows([[4.0, 1.0], [0.0, 2.0]])
+  assert PivotedQr.factor(a).solve(Vector.from_list([5.0, 2.0])).to_list() == [1.0, 1.0]
+}
+
+@test
+fn lengths_of_rotations_when_squaring_would_lose_the_scale() {
+  assert Scaling.length_of(0.0, 0.0) == 0.0
+  assert 1.0 / Scaling.length_of(-0.0, 0.0) > 0.0
+  assert Scaling.length_of(1.0e200, 1.0e-200) == 1.0e200
+  assert Scaling.length_of(1.0e-200, 1.0e200) == 1.0e200
+  [1.0e-200, 1.0e200].each(|s| {
+    assert Scaling.length_of(-s, 0.0) == s
+    assert Scaling.length_of(0.0, -s) == s
+    assert Float.abs(Scaling.length_of(3.0 * s, -4.0 * s) / s - 5.0) <= 1.0e-15
+  })
+}
+
+@test
 fn solutions_at_very_large_and_very_small_sizes() {
   a = Matrix.from_rows([[3.0, 1.0], [2.0, 4.0], [1.0, 1.0]])
   b = Vector.from_list([1.0, 2.0, 4.0])
@@ -273,6 +313,8 @@ fn ldlt_multiplies_back() {
 @test
 fn ldlt_rejects_what_is_not_semidefinite() {
   assert Ldlt.factor(Matrix.from_rows([[0.0, 1.0], [1.0, 0.0]])) == None
+  # A zero row does not make the other rows negligible.
+  assert Ldlt.factor(Matrix.from_rows([[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]])) == None
   assert Ldlt.factor(Matrix.from_rows([[1.0, 0.0], [0.0 / 0.0, 1.0]])) == None
   assert Ldlt.factor(Matrix.from_rows([[1.0, 0.0], [0.0, 0.0 / 0.0]])) == None
   assert Ldlt.factor(Matrix.from_rows([[0.0, 0.0], [0.0 / 0.0, 0.0]])) == None
@@ -310,6 +352,9 @@ fn are_eigenvectors(a: Matrix[Float], slack: Float) -> Bool {
 
 @test
 fn eigenvectors_give_the_matrix_back() {
+  # A tridiagonal matrix with two different couplings and a zero first pivot.
+  a = Matrix.from_rows([[0.0, 0.25, 0.0], [0.25, 1.0, 1.0], [0.0, 1.0, 2.0]])
+  assert are_eigenvectors(a, 1.0e-14)
   [1, 2, 3, 6, 9, 20].each(|n| {
     g = scattered(n, n, 11)
     assert are_eigenvectors(g.add(g.transpose()), 1.0e-14 * Float.from_int(n))
@@ -403,6 +448,12 @@ fn singular_values_of_a_known_matrix() {
   # The squares are 45 and 5.
   expected = Vector.from_list([Real.sqrt(45.0), Real.sqrt(5.0)])
   assert largest(as_column(s.values().sub(expected))) < 1.0e-14
+  # The second row has a nonzero inner product with the first, but
+  # its norm is below the precision of the first singular value.
+  a = Matrix.from_rows([[4.0, 3.0], [0.0, 1.0e-320]])
+  f = found(Svd.factor(a))
+  assert f.rank() == 1
+  assert f.values().to_list() == [5.0, 0.0]
 }
 
 # Whether the factors give `a` back.
@@ -447,6 +498,9 @@ fn factors_of_empty_matrices() {
   assert PivotedQr.factor(tall).solve(Vector.zeros(3)) == none
   assert found(Svd.factor(wide)).solve(none).to_list() == [0.0, 0.0, 0.0]
   assert found(Svd.factor(tall)).values() == none
+  assert found(Svd.factor(tall)).rank() == 0
+  zero: Matrix[Float] = Matrix.zeros(3, 2)
+  assert found(Svd.factor(zero)).rank() == 0
   empty: Matrix[Float] = Matrix.zeros(0, 0)
   assert found(Ldlt.factor(empty)).solve(none) == none
   assert found(SymmetricEigen.factor(empty)).values() == none

@@ -13,6 +13,16 @@ fn a_positive_angle_turns_from_x_to_y() {
 }
 
 @test
+fn the_inverse_undoes_the_matrix_rotation() {
+  v = Vec2(x: 3.0, y: -4.0)
+  Support.angles().each(|a| {
+    r = So2.from_angle(a)
+    turned = r.to_matrix().mul_vec(v)
+    assert r.inverse().act(turned).sub(v).norm() <= 4.0e-15
+  })
+}
+
+@test
 fn angle_undoes_from_angle() {
   Support.angles().each(|a| {
     assert Float.abs(So2.from_angle(a).angle() - a) <= 4.5e-16

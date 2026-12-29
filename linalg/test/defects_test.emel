@@ -1,6 +1,7 @@
 # Sizes that do not fit are a mistake of the caller.
 
 import Cholesky
+import Kernel
 import Ldlt
 import Lu
 import Matrix
@@ -69,6 +70,8 @@ fn solutions_refuse_a_right_side_of_another_size() {
   assert defect(|| unit().solve_upper(b)) == "defect: Matrix.solve_upper #{size}"
   assert defect(|| unit().solve_transposed_upper(b))
     == "defect: Matrix.solve_transposed_upper #{size}"
+  assert defect(|| wide().solve_lower(Vector.zeros(2)))
+    == "defect: Matrix.solve_lower was given a matrix of 2 by 3"
 }
 
 @test
@@ -85,6 +88,20 @@ fn operations_refuse_sizes_that_do_not_fit() {
     == "defect: Matrix.mul_vec was given 2 by 2 and a vector of 3"
   assert defect(|| three().dot(Vector.zeros(2)))
     == "defect: Vector.dot was given vectors of the sizes 3 and 2"
+  assert defect(|| three().add(Vector.zeros(2)))
+    == "defect: Vector.add was given vectors of the sizes 3 and 2"
+  assert defect(|| three().sub(Vector.zeros(2)))
+    == "defect: Vector.sub was given vectors of the sizes 3 and 2"
+}
+
+@test
+fn constructors_refuse_negative_sizes() {
+  assert defect(|| Matrix.zeros(-1, 0) == unit())
+    == "defect: Matrix.zeros was given the size -1 by 0"
+  assert defect(|| Matrix.identity(-1) == unit())
+    == "defect: Matrix.identity was given the size -1 by -1"
+  assert defect(|| Vector.zeros(-1) == three()) == "defect: Vector.zeros was given the size -1"
+  assert defect(|| Kernel.at(Array.from_list([8]), 1)) == "defect: an index is out of range"
 }
 
 @test

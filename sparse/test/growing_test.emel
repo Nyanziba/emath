@@ -292,6 +292,15 @@ fn pull(x: Float) -> Element {
   Element(tiles: [Mat3.identity()], vectors: [Vec3(x: -x, y: 0.0, z: 0.0)])
 }
 
+@test
+fn the_first_solution_includes_changes_smaller_than_the_limit() {
+  # An element without unknowns has a number, but contributes nothing.
+  empty = Element(tiles: [], vectors: [])
+  s = Growing.empty().with_unknowns([1]).with_elements([([], empty), ([0], pull(0.25))])
+  assert s.elements_at([0]) == [1]
+  assert solved(s, 0.5).value(0) == [Vec3(x: 0.25, y: 0.0, z: 0.0)]
+}
+
 fn spring() -> Element {
   one: Mat3[Float] = Mat3.identity()
   Element(tiles: [one, one.scale(-1.0), one], vectors: [Vec3.zero(), Vec3.zero()])

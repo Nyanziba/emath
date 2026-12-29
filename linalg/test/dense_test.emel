@@ -55,6 +55,11 @@ fn sums_of_matrices() {
 @test
 fn parts_of_a_matrix() {
   a = Matrix.tabulate(3, 4, |i, j| 10 * i + j)
+  assert a.get(0, 0) == Some(0)
+  assert a.get(1, -1) == None
+  assert a.get(3, 0) == None
+  # The row offset would wrap to 0 in a 32-bit Int.
+  assert a.get(1073741824, 0) == None
   assert a.get(2, 3) == Some(23)
   assert a.get(0, 4) == None
   assert a.get(-1, 0) == None
@@ -64,7 +69,49 @@ fn parts_of_a_matrix() {
 }
 
 @test
+fn rows_and_columns_of_a_rectangular_matrix() {
+  a = Matrix.from_rows([[1, 2, 3], [4, 5, 6]])
+  assert a.row(0).map(Vector.to_list) == Some([1, 2, 3])
+  assert a.row(1).map(Vector.to_list) == Some([4, 5, 6])
+  assert a.column(0).map(Vector.to_list) == Some([1, 4])
+  assert a.column(2).map(Vector.to_list) == Some([3, 6])
+  assert a.row(-1) == None
+  assert a.row(2) == None
+  assert a.column(-1) == None
+  assert a.column(3) == None
+}
+
+@test
+fn blocks_at_the_edges() {
+  a = Matrix.from_rows([[1, 2, 3], [4, 5, 6]])
+  assert a.block(0, 0, 2, 3) == Some(a)
+  assert a.block(2, 3, 0, 0).map(Matrix.size) == Some((0, 0))
+  assert a.block(-1, 0, 1, 1) == None
+  assert a.block(0, -1, 1, 1) == None
+  assert a.block(0, 0, -1, 1) == None
+  assert a.block(0, 0, 1, -1) == None
+  assert a.block(1, 2, 1, 2) == None
+}
+
+@test
+fn every_block_agrees_with_the_entries_of_the_matrix() {
+  a = Matrix.tabulate(3, 4, |i, j| 10 * i + j)
+  List.range(0, 4).each(|row| {
+    List.range(0, 5).each(|column| {
+      List.range(0, 4 - row).each(|height| {
+        List.range(0, 5 - column).each(|width| {
+          expected = Matrix.tabulate(height, width, |i, j| 10 * (row + i) + column + j)
+          assert a.block(row, column, height, width) == Some(expected)
+        })
+      })
+    })
+  })
+}
+
+@test
 fn empty_matrices() {
+  empty: Matrix[Int] = Matrix.from_rows([])
+  assert empty.size() == (0, 0)
   a: Matrix[Int] = Matrix.zeros(2, 0)
   assert a.transpose().size() == (0, 2)
   assert a.mul(a.transpose()).to_rows() == [[0, 0], [0, 0]]

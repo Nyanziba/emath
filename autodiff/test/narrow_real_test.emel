@@ -1,0 +1,50 @@
+# A Real with a smaller exponent range. Powers of two used to separate
+# binary64 values from their slopes need not be representable here.
+import Dual
+import Math.Numeric.{Num, Real}
+
+type Narrow(value: Float)
+  derive Eq
+
+fn narrow(x: Float) -> Narrow {
+  Narrow(if Float.abs(x) > 1.0e100 { x / 0.0 } else { x })
+}
+
+impl Narrow: Num {
+  fn zero() { narrow(0.0) }
+  fn one() { narrow(1.0) }
+  fn add(self, other) { narrow(self.value + other.value) }
+  fn sub(self, other) { narrow(self.value - other.value) }
+  fn mul(self, other) { narrow(self.value * other.value) }
+}
+
+impl Narrow: Real {
+  fn from_int(n) { narrow(Float.from_int(n)) }
+  fn from_float(x) { narrow(x) }
+  fn neg(self) { narrow(-self.value) }
+  fn div(self, other) { narrow(self.value / other.value) }
+  fn less_than(self, other) { self.value < other.value }
+  fn sqrt(x) { narrow(Real.sqrt(x.value)) }
+  fn exp(x) { narrow(Real.exp(x.value)) }
+  fn log(x) { narrow(Real.log(x.value)) }
+  fn pow(x, y) { narrow(Real.pow(x.value, y.value)) }
+  fn sin(x) { narrow(Real.sin(x.value)) }
+  fn cos(x) { narrow(Real.cos(x.value)) }
+  fn tan(x) { narrow(Real.tan(x.value)) }
+  fn asin(x) { narrow(Real.asin(x.value)) }
+  fn acos(x) { narrow(Real.acos(x.value)) }
+  fn atan(x) { narrow(Real.atan(x.value)) }
+  fn atan2(y, x) { narrow(Real.atan2(y.value, x.value)) }
+  fn pi() { narrow(Real.pi()) }
+}
+
+@test
+fn the_ordinary_chain_rule_works_with_a_smaller_exponent_range() {
+  assert Dual.derivative(|x| Real.exp(x), narrow(0.0)) == narrow(1.0)
+  assert Dual.derivative(|x| Real.log(x), narrow(2.0)) == narrow(0.5)
+  assert Dual.derivative(|x| Real.pow(x, Real.from_int(3)), narrow(-2.0)) == narrow(12.0)
+  # (2 + t)^(3 + t) at t = 0.
+  p = Real.pow(Dual.variable(narrow(2.0)), Dual.variable(narrow(3.0)))
+  assert p.value == narrow(8.0)
+  assert p.slope == narrow(12.0 + 8.0 * Real.log(2.0))
+}
